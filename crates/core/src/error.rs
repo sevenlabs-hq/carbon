@@ -3,7 +3,7 @@
 //! # Categories
 //!
 //! - Structural data errors — missing transaction fields required for
-//!   processing: `MissingFeePayer`, `MissingAccountInTransaction`.
+//!   processing: `MissingFeePayer`.
 //! - Runtime failures — datasource execution issues:
 //!   `FailedToConsumeDatasource(String)`.
 //! - `Custom(String)` — catch-all for external or feature-specific errors (e.g.
@@ -15,8 +15,6 @@ use thiserror::Error;
 pub enum Error {
     #[error("Transaction missing fee payer")]
     MissingFeePayer,
-    #[error("Missing account in transaction")]
-    MissingAccountInTransaction,
     #[error("Failed to consume datasource ({0})")]
     FailedToConsumeDatasource(String),
     #[error("Custom error: {0}")]
