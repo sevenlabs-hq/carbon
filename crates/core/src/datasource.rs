@@ -210,7 +210,8 @@ pub enum SlotStatus {
 /// Slot lifecycle transition, used to resolve competing banks.
 ///
 /// `bank_id` is `None` for `FirstShredReceived` and `Completed`, which are not
-/// bank-scoped.
+/// bank-scoped, and for `Dead` from validators before Agave 4.5, which do not
+/// say which bank died. Servers predating the field send no bank id at all.
 #[derive(Debug, Clone)]
 pub struct SlotStatusUpdate {
     pub slot: u64,
