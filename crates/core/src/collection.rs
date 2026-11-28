@@ -25,8 +25,9 @@ use serde::Serialize;
 ///
 /// # Associated Types
 ///
-/// - [`InstructionType`](Self::InstructionType): Discriminant returned by
-///   [`get_type`](Self::get_type), used for routing within the pipe.
+/// - [`InstructionType`](Self::InstructionType): the instruction's kind
+///   without its payload, returned by [`get_type`](Self::get_type) for
+///   processors that match on it. Carbon itself doesn't call `get_type`.
 pub trait InstructionDecoderCollection:
     Clone + std::fmt::Debug + Send + Sync + Serialize + 'static
 {
