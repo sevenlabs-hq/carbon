@@ -78,7 +78,7 @@ static UPDATES_FAILED: Counter = Counter::new(
 
 static UPDATES_QUEUED: Gauge = Gauge::new(
     "carbon_updates_queued",
-    "Current number of updates waiting in queue",
+    "Updates waiting in queue after the last processed update",
 );
 
 static ACCOUNT_UPDATES_PROCESSED: Counter = Counter::new(
