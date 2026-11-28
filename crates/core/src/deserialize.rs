@@ -10,7 +10,7 @@
 //!   with a 32-bit length prefix (borsh's default) or a 64-bit one.
 
 use std::{
-    io::{Error, ErrorKind, Read, Result},
+    io::{Error, ErrorKind, Read, Result, Write},
     ops::Deref,
 };
 
@@ -75,6 +75,13 @@ impl crate::borsh::BorshDeserialize for PrefixString {
     }
 }
 
+impl crate::borsh::BorshSerialize for PrefixString {
+    #[inline]
+    fn serialize<W: Write>(&self, writer: &mut W) -> Result<()> {
+        crate::borsh::BorshSerialize::serialize(&self.0, writer)
+    }
+}
+
 /// `String` newtype with a 64-bit borsh length prefix. Used by programs
 /// that serialise long strings outside `String`'s 4-byte default.
 #[derive(serde::Serialize, Default, serde::Deserialize, PartialEq, Eq, Clone, Hash)]
@@ -113,5 +120,13 @@ impl crate::borsh::BorshDeserialize for U64PrefixString {
         Ok(Self(String::from_utf8(buffer).map_err(|_| {
             Error::new(ErrorKind::InvalidData, "invalid utf8")
         })?))
+    }
+}
+
+impl crate::borsh::BorshSerialize for U64PrefixString {
+    #[inline]
+    fn serialize<W: Write>(&self, writer: &mut W) -> Result<()> {
+        writer.write_all(&(self.0.len() as u64).to_le_bytes())?;
+        writer.write_all(self.0.as_bytes())
     }
 }
