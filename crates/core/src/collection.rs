@@ -2,10 +2,11 @@
 //!
 //! # Overview
 //!
-//! `Pipeline::transaction(...)` evaluates each instruction in a transaction
-//! against a unified enum. `InstructionDecoderCollection` defines this enum,
-//! where each variant wraps the `InstructionType` of a registered decoder.
-//! `parse_instruction` selects the matching variant for a given instruction.
+//! `PipelineBuilder::transaction(...)` evaluates each instruction in a
+//! transaction against a unified enum. `InstructionDecoderCollection` defines
+//! this enum, where each variant wraps the `InstructionType` of a registered
+//! decoder. `parse_instruction` selects the matching variant for a given
+//! instruction.
 //!
 //! Typical usage is `instruction_decoder_collection!`, which generates the
 //! enum and its implementation from the decoders' instruction enums.
@@ -18,7 +19,7 @@
 
 use serde::Serialize;
 
-/// Enum-based instruction router used by `Pipeline::transaction(...)`.
+/// Enum-based instruction router used by `PipelineBuilder::transaction(...)`.
 ///
 /// Implemented as a wrapper over multiple decoders, enabling unified
 /// dispatch of heterogeneous instruction types.
