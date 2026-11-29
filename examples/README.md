@@ -1,6 +1,6 @@
 # Carbon Examples
 
-This directory contains standlone Carbon pipelines, each demonstrating a distinct capability of the framework: real-time streaming, historical backfill, account snapshotting, multi-version decoding, persistence with a query layer, and custom datasource implementation. Pick the example closest to your use case, copy the directory, and adapt it to your own program.
+This directory contains Carbon pipelines, each demonstrating a distinct capability of the framework: real-time streaming, historical backfill, account snapshotting, multi-version decoding, persistence with a query layer, and custom datasource implementation. Pick the example closest to your use case and adapt it to your own program. The examples build inside this repository: each `Cargo.toml` takes its edition, Rust version and dependency versions from Carbon's workspace, so a copied directory needs its own versions before it builds. For a standalone project, start from `carbon-cli scaffold` instead.
 
 ## Where to Start
 
@@ -9,7 +9,7 @@ If you're not sure which one fits, find your use case below:
 | What you're building                                           | Start with                                           |
 | -------------------------------------------------------------- | ---------------------------------------------------- |
 | Real-time pipeline (gRPC)                                      | [`yellowstone-grpc`](yellowstone-grpc)               |
-| Real-time pipeline (no Geyser, public RPC)                     | [`block-subscribe-rpc`](block-subscribe-rpc)         |
+| Real-time pipeline (no Geyser, RPC `blockSubscribe`)           | [`block-subscribe-rpc`](block-subscribe-rpc)         |
 | Bounded slot/epoch backfill from the Old Faithful archives      | [`jetstreamer`](jetstreamer)                         |
 | Per-program transaction history backfill                       | [`transaction-crawler-rpc`](transaction-crawler-rpc) |
 | Loading current state via RPC `getProgramAccounts`             | [`gpa-rpc`](gpa-rpc)                                 |
@@ -17,6 +17,8 @@ If you're not sure which one fits, find your use case below:
 | Indexing a program upgraded with a breaking IDL change         | [`versioned-decoders`](versioned-decoders)           |
 | Persisting decoded data to Postgres and serving it via GraphQL | [`postgres-graphql`](postgres-graphql)               |
 | Implementing your own `Datasource`                             | [`custom-datasource`](custom-datasource)             |
+
+`block-subscribe-rpc` needs an RPC provider that enables `blockSubscribe`; Solana's public endpoints don't.
 
 ## Variants
 
@@ -30,7 +32,7 @@ A few examples ship with interchangeable upstream sources, defined side-by-side 
 
 ## Running
 
-Each example is a workspace member, so you can run any of them from the repo root:
+Each example is a workspace member. Run it from its own directory, so it reads the `.env` file there:
 
 ```sh
 cd examples/<example-name>

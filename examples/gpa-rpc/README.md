@@ -1,13 +1,13 @@
 # gPA RPC Example
 
-This example demonstrates a one-shot account-state snapshot via RPC `getProgramAccounts`. It fetches every account owned by the Marginfi v2 program, decodes each into the typed `MarginfiV2Account` enum, and exits cleanly when the source drains.
+This example demonstrates a one-shot account-state snapshot via RPC `getProgramAccounts`. It fetches the bank accounts of the Marginfi v2 program, decodes each into the typed `MarginfiV2Account` enum, and exits cleanly when the source drains.
 
 ## Variants
 
 This crate ships two interchangeable variants in [`src/variants.rs`](src/variants.rs):
 
-- `variants::rpc(...)` — plain `getProgramAccounts` against any RPC. Default in `main.rs`.
-- `variants::helius_gpa_v2(...)` — Helius's enhanced gPA endpoint. Paginated; adds `changed_since_slot` for incremental syncs.
+- `variants::rpc(...)` — plain `getProgramAccounts` against any RPC, filtered to accounts that start with the Bank discriminator. Default in `main.rs`.
+- `variants::helius_gpa_v2(...)` — Helius's enhanced gPA endpoint. Paginated, so it loads every Marginfi account; adds `changed_since_slot` for incremental syncs.
 
 Swap by editing the line in `main.rs`:
 
@@ -41,9 +41,9 @@ RPC_URL=https://api.mainnet-beta.solana.com
 RUST_LOG=info
 ```
 
-- `RPC_URL`: Solana RPC HTTP endpoint that supports `getProgramAccounts`. Required for the RPC variant. Public mainnet works for small/medium programs but is rate-limited; production GPA against large programs needs a dedicated provider.
+- `RPC_URL`: Solana RPC HTTP endpoint that supports `getProgramAccounts`. Required for the RPC variant. Public mainnet works for small/medium programs but is rate-limited; production GPA against large programs needs a dedicated provider. Without the bank filter, Marginfi's answer is more than 500 MB, which a public endpoint doesn't send within the RPC client's 30-second timeout.
 - `HELIUS_RPC_URL`: Helius RPC URL with API key embedded. Required for the Helius gPA v2 variant.
-- `RUST_LOG`: log level. `info` shows each decoded Marginfi account.
+- `RUST_LOG`: log level. `info` shows each decoded bank, and with the Helius variant each group.
 
 For programs with millions of accounts (e.g. SPL Token), use [`snapshot-validator`](../snapshot-validator) — RPC GPA is impractical at that scale.
 

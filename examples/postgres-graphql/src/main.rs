@@ -3,7 +3,7 @@ use {
         error::{CarbonResult, Error},
         graphql::server::{build_schema, graphql_router},
         pipeline::Pipeline,
-        postgres::processors::PostgresJsonAccountProcessor,
+        postgres::{primitives::U64, processors::PostgresJsonAccountProcessor},
     },
     carbon_log_metrics::LogMetrics,
     carbon_token_program_decoder::{
@@ -85,7 +85,7 @@ fn row_to_mint(row: sqlx::postgres::PgRow) -> MintInfo {
     let pubkey_bytes: Vec<u8> = row.get("__pubkey");
     MintInfo {
         pubkey: bs58::encode(pubkey_bytes).into_string(),
-        slot: row.get::<i64, _>("__slot") as i32,
+        slot: row.get::<U64, _>("__slot").0 as i32,
         decimals: row
             .get::<Option<String>, _>("decimals")
             .and_then(|s| s.parse().ok())

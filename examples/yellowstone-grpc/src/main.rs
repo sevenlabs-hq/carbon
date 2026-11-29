@@ -69,8 +69,38 @@ impl Processor<InstructionProcessorInputType<'_, JupiterSwapInstruction>>
             JupiterSwapInstruction::Route { data, .. } => {
                 log::info!("route slot={slot} sig={signature} data={data:?}");
             }
+            JupiterSwapInstruction::RouteV2 { data, .. } => {
+                log::info!("route_v2 slot={slot} sig={signature} data={data:?}");
+            }
             JupiterSwapInstruction::SharedAccountsRoute { data, .. } => {
                 log::info!("shared_accounts_route slot={slot} sig={signature} data={data:?}");
+            }
+            JupiterSwapInstruction::SharedAccountsRouteV2 { data, .. } => {
+                log::info!("shared_accounts_route_v2 slot={slot} sig={signature} data={data:?}");
+            }
+            JupiterSwapInstruction::ExactOutRoute { data, .. } => {
+                log::info!("exact_out_route slot={slot} sig={signature} data={data:?}");
+            }
+            JupiterSwapInstruction::ExactOutRouteV2 { data, .. } => {
+                log::info!("exact_out_route_v2 slot={slot} sig={signature} data={data:?}");
+            }
+            JupiterSwapInstruction::SharedAccountsExactOutRoute { data, .. } => {
+                log::info!(
+                    "shared_accounts_exact_out_route slot={slot} sig={signature} data={data:?}"
+                );
+            }
+            JupiterSwapInstruction::SharedAccountsExactOutRouteV2 { data, .. } => {
+                log::info!(
+                    "shared_accounts_exact_out_route_v2 slot={slot} sig={signature} data={data:?}"
+                );
+            }
+            JupiterSwapInstruction::RouteWithTokenLedger { data, .. } => {
+                log::info!("route_with_token_ledger slot={slot} sig={signature} data={data:?}");
+            }
+            JupiterSwapInstruction::SharedAccountsRouteWithTokenLedger { data, .. } => {
+                log::info!(
+                    "shared_accounts_route_with_token_ledger slot={slot} sig={signature} data={data:?}"
+                );
             }
             other => {
                 log::debug!("other slot={slot} sig={signature} variant={other:?}");

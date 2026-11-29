@@ -50,23 +50,16 @@ Then add a datasource and wire them together in a pipeline:
 use carbon_core::{error::CarbonResult, pipeline::Pipeline};
 use carbon_log_metrics::LogMetrics;
 use carbon_my_program_decoder::{MyProgramDecoder, PROGRAM_ID};
-use carbon_rpc_block_subscribe_datasource::{Filters, RpcBlockSubscribe};
-use solana_client::rpc_config::{RpcBlockSubscribeConfig, RpcBlockSubscribeFilter};
-use solana_transaction_status::{TransactionDetails, UiTransactionEncoding};
+use carbon_rpc_transaction_crawler_datasource::{ConnectionConfig, Filters, RpcTransactionCrawler};
 
 #[tokio::main]
 async fn main() -> CarbonResult<()> {
-    let datasource = RpcBlockSubscribe::new(
-        "wss://api.mainnet-beta.solana.com".to_string(),
-        Filters::new(
-            RpcBlockSubscribeFilter::MentionsAccountOrProgram(PROGRAM_ID.to_string()),
-            Some(RpcBlockSubscribeConfig {
-                encoding: Some(UiTransactionEncoding::Base64),
-                transaction_details: Some(TransactionDetails::Full),
-                max_supported_transaction_version: Some(1),
-                ..RpcBlockSubscribeConfig::default()
-            }),
-        ),
+    let datasource = RpcTransactionCrawler::new(
+        "https://api.mainnet-beta.solana.com".to_string(),
+        PROGRAM_ID,
+        ConnectionConfig::default(),
+        Filters::new(None, None, None),
+        None,
     );
 
     Pipeline::builder()
@@ -163,14 +156,14 @@ See [`decoders/`](decoders) for the full list.
 ## 🧪 Examples
 
 The [`examples/`](examples) directory contains runnable indexers for the common
-ways Carbon is used: Geyser streaming, public RPC streaming, transaction
+ways Carbon is used: Geyser streaming, RPC streaming, transaction
 backfills, account-state loading, validator snapshots, custom datasources, and
 Postgres-backed GraphQL APIs.
 
 Each example is a workspace crate and can be run from the repository root:
 
 ```sh
-cargo run --release -p block-subscribe-rpc-carbon-example
+RPC_URL=https://api.mainnet-beta.solana.com RUST_LOG=info cargo run --release -p transaction-crawler-rpc-carbon-example
 ```
 
 ---

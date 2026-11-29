@@ -65,4 +65,4 @@ After building, run the pipeline using:
 cargo run --release -p yellowstone-grpc-carbon-example
 ```
 
-The pipeline streams indefinitely — exit with ctrl-C. `LogMetrics` interleaves periodic counters (received, processed, queue depth, processing time) between decoded events.
+The pipeline streams indefinitely — exit with ctrl-C. `LogMetrics` interleaves periodic counters (received, processed, queue depth) between decoded events.

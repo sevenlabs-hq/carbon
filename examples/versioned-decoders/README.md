@@ -43,7 +43,7 @@ cd carbon/examples/versioned-decoders
 
 ### Step 2: Set Environment Variables
 
-No environment variables are required. Optionally:
+Create a `.env` file in the root of the example. The example reads only `RUST_LOG` and logs everything at `info`, so without it nothing is printed:
 
 ```env
 RUST_LOG=info
@@ -67,7 +67,7 @@ After building, run the pipeline using:
 cargo run --release -p versioned-decoders-carbon-example
 ```
 
-The mock datasource emits four synthetic transactions straddling the upgrade boundary at slot 500 / tx_idx 10, then exits. Both decoders run against every instruction; only the one whose layout matches yields data, and the slot filter ensures only the version deployed at that slot is allowed through.
+The mock datasource emits four synthetic transactions straddling the upgrade boundary at slot 500 / tx_idx 10, then exits. For each instruction the slot filters decide which decoder runs, before any decoding. They are needed: the V1 decoder also decodes V2 data, because it ignores the extra `fee_tier` byte.
 
 ## Expected Output
 

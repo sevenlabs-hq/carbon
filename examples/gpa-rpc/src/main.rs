@@ -10,6 +10,7 @@ use {
         accounts::MarginfiV2Account, MarginfiV2Decoder, PROGRAM_ID as MARGINFI_PROGRAM_ID,
     },
     std::sync::Arc,
+    tokio_util::sync::CancellationToken,
 };
 
 #[tokio::main]
@@ -19,17 +20,21 @@ pub async fn main() -> CarbonResult<()> {
 
     let datasource = variants::rpc(MARGINFI_PROGRAM_ID);
     // alt: let datasource = variants::helius_gpa_v2(MARGINFI_PROGRAM_ID);
+    let cancellation_token = CancellationToken::new();
 
     Pipeline::builder()
         .datasource(datasource)
         .metrics(Arc::new(LogMetrics::new()))
         .account(MarginfiV2Decoder, MarginfiAccountProcessor)
         .shutdown_strategy(carbon_core::pipeline::ShutdownStrategy::ProcessPending)
+        .datasource_cancellation_token(cancellation_token.clone())
         .build()?
         .run()
         .await?;
 
-    log::info!("snapshot complete");
+    if !cancellation_token.is_cancelled() {
+        log::info!("snapshot complete");
+    }
     Ok(())
 }
 

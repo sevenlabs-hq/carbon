@@ -114,10 +114,10 @@ Program-specific decoders for popular Solana programs:
 
 ### Examples (`examples/`)
 
-Standalone, runnable indexers — one crate per indexing pattern:
+Runnable indexers that build inside this workspace, one crate per indexing pattern:
 
 - **`yellowstone-grpc`**: Real-time pipeline (Yellowstone gRPC, with a LaserStream variant)
-- **`block-subscribe-rpc`**: Real-time pipeline over public Solana RPC
+- **`block-subscribe-rpc`**: Real-time pipeline over RPC `blockSubscribe` (needs a provider that enables it)
 - **`gpa-rpc`**: Loading current program state via `getProgramAccounts`
 - **`transaction-crawler-rpc`**: Per-program transaction history
 - **`snapshot-validator`**: Loading state from a validator snapshot file
