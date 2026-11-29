@@ -32,7 +32,7 @@ pub async fn main() -> CarbonResult<()> {
     );
 
     let datasource = RpcBlockSubscribe::new(
-        env::var("RPC_WS_URL").unwrap_or_else(|_| "wss://api.mainnet-beta.solana.com".to_string()),
+        env::var("RPC_WS_URL").expect("RPC_WS_URL must be set"),
         filters,
     );
 

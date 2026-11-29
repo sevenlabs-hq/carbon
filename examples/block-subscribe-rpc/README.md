@@ -1,6 +1,6 @@
 # Block Subscribe RPC Example
 
-This example demonstrates a real-time Carbon pipeline over the public Solana RPC `blockSubscribe` method — no Geyser endpoint required. It subscribes to confirmed Raydium CLMM transactions, decodes each instruction, and wires both an instruction processor and a per-block `block_details` processor against the same upstream.
+This example demonstrates a real-time Carbon pipeline over the Solana RPC `blockSubscribe` method, with no Geyser endpoint. It needs an RPC provider that enables `blockSubscribe`; Solana's public endpoints don't. It subscribes to confirmed Raydium CLMM transactions, decodes each instruction, and wires both an instruction processor and a per-block `block_details` processor against the same upstream.
 
 ## Setup Instructions
 
@@ -18,11 +18,11 @@ cd carbon/examples/block-subscribe-rpc
 Create a `.env` file in the root of the example:
 
 ```env
-RPC_WS_URL=wss://api.mainnet-beta.solana.com
+RPC_WS_URL=wss://your-rpc-endpoint
 RUST_LOG=info
 ```
 
-- `RPC_WS_URL`: Solana RPC WebSocket endpoint that exposes `blockSubscribe`. Falls back to public mainnet-beta if unset, but that endpoint is rate-limited; use a dedicated provider (Helius, QuickNode, Triton, Shyft) for production volume.
+- `RPC_WS_URL`: WebSocket endpoint of an RPC provider that enables `blockSubscribe`. Required.
 - `RUST_LOG`: log level. `info` shows decoded swap / open-position events plus per-block headers; `debug` shows every Raydium CLMM instruction.
 
 ### Step 3: Build the Project
