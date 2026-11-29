@@ -19,7 +19,7 @@ pub fn rpc(program: Pubkey) -> RpcTransactionCrawler {
         100,
         Duration::from_secs(5),
         5,
-        RetryConfig::no_retry(),
+        RetryConfig::default(),
         None,
         None,
         true,
