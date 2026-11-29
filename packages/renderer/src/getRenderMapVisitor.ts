@@ -6,6 +6,8 @@ import {
     getAllAccounts,
     getAllDefinedTypes,
     getAllInstructionsWithSubs,
+    InstructionAccountNode,
+    instructionAccountNode,
     isNode,
     optionTypeNode,
     pascalCase,
@@ -143,6 +145,68 @@ function wideEnumTag(node: EnumTypeNode) {
             return { name, tag };
         }),
     };
+}
+
+const STAKE_PROGRAM_ID = 'Stake11111111111111111111111111111111111111';
+const CLOCK_SYSVAR = { name: 'clockSysvar', address: 'SysvarC1ock11111111111111111111111111111111' };
+const RENT_SYSVAR = { name: 'rentSysvar', address: 'SysvarRent111111111111111111111111111111111' };
+const STAKE_HISTORY = { name: 'stakeHistory', address: 'SysvarStakeHistory1111111111111111111111111' };
+const STAKE_CONFIG = { name: 'unused', address: 'StakeConfig11111111111111111111111111111111' };
+
+// Stake instructions carried these accounts before interface 5.0 dropped them,
+// keyed by their old position. The program still accepts them and most clients
+// still send them, so each goes back as an optional account that is taken only
+// when the account in that position has its address.
+const STAKE_LEGACY_ACCOUNTS = new Map([
+    ['initialize', [[1, RENT_SYSVAR]]],
+    ['initializeChecked', [[1, RENT_SYSVAR]]],
+    ['authorize', [[1, CLOCK_SYSVAR]]],
+    ['authorizeChecked', [[1, CLOCK_SYSVAR]]],
+    ['authorizeWithSeed', [[2, CLOCK_SYSVAR]]],
+    ['authorizeCheckedWithSeed', [[2, CLOCK_SYSVAR]]],
+    [
+        'delegateStake',
+        [
+            [2, CLOCK_SYSVAR],
+            [3, STAKE_HISTORY],
+            [4, STAKE_CONFIG],
+        ],
+    ],
+    [
+        'withdraw',
+        [
+            [2, CLOCK_SYSVAR],
+            [3, STAKE_HISTORY],
+        ],
+    ],
+    ['deactivate', [[1, CLOCK_SYSVAR]]],
+    [
+        'merge',
+        [
+            [2, CLOCK_SYSVAR],
+            [3, STAKE_HISTORY],
+        ],
+    ],
+] as [string, [number, { name: string; address: string }][]][]);
+
+function withLegacyStakeAccounts(
+    programId: string | undefined,
+    instructionName: string,
+    accounts: InstructionAccountNode[],
+): (InstructionAccountNode & { matchAddress?: string })[] {
+    const legacy = programId === STAKE_PROGRAM_ID ? STAKE_LEGACY_ACCOUNTS.get(instructionName) : undefined;
+    if (!legacy) {
+        return accounts;
+    }
+
+    const withLegacy: (InstructionAccountNode & { matchAddress?: string })[] = [...accounts];
+    for (const [position, { name, address }] of legacy) {
+        withLegacy.splice(position, 0, {
+            ...instructionAccountNode({ name, isWritable: false, isSigner: false, isOptional: true }),
+            matchAddress: address,
+        });
+    }
+    return withLegacy;
 }
 
 // Codama's RenderMap is an immutable map of path to fragment; this keeps call sites passing plain strings.
@@ -669,7 +733,11 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                     const uniqueAccounts = [];
                     const seenFieldNames = new Set();
 
-                    for (const account of newNode.accounts ?? []) {
+                    for (const account of withLegacyStakeAccounts(
+                        currentProgram?.publicKey,
+                        node.name,
+                        newNode.accounts ?? [],
+                    )) {
                         const fieldName = snakeCase(account.name);
                         if (!seenFieldNames.has(fieldName)) {
                             seenFieldNames.add(fieldName);
