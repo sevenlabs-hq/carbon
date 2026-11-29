@@ -43,6 +43,10 @@ pub async fn main() -> CarbonResult<()> {
                 .expect("STATS_INTERVAL_SLOTS is not a valid number")
         })
         .unwrap_or(100);
+    assert!(
+        stats_interval_slots > 0,
+        "STATS_INTERVAL_SLOTS must be at least 1"
+    );
 
     let datasource = JetstreamerDatasource::new_with_old_faithful_mainnet(
         JetstreamerRange::Slot(start_slot, end_slot),
