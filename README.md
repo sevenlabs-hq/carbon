@@ -13,7 +13,8 @@
     <a href="#-quick-start">Quick Start</a> ·
     <a href="#-capabilities">Capabilities</a> ·
     <a href="#-maintained-packages">Packages</a> ·
-    <a href="#-examples">Examples</a>
+    <a href="#-examples">Examples</a> ·
+    <a href="https://carbon.sevenlabs.org">Docs</a>
   </p>
 </div>
 
@@ -112,7 +113,8 @@ you want to handle.
 
 ## 🧰 Capabilities
 
-- Stream transactions, account updates, account deletions, and block metadata.
+- Stream transactions, account updates, account deletions, block metadata, and
+  slot status.
 - Decode instructions, nested CPIs, accounts, and emitted events into typed Rust
   structures.
 - Build real-time indexers, historical backfills, snapshot loaders, and hybrid
@@ -137,8 +139,8 @@ Datasource crates cover the common ways Solana data is consumed:
 
 - **Geyser streams** for low-latency production indexers.
 - **Solana RPC** for simple setups and public RPC compatibility.
-- **Historical and snapshot sources** for backfills, range replay, and loading
-  current account state.
+- **Historical and snapshot sources** for backfills from RPC or the Old Faithful
+  archive, range replay, and loading current account state.
 - **Hosted provider APIs** (e.g. Helius) for provider-specific streaming and
   historical access.
 - **Adapter datasources** for bringing your own message stream.
