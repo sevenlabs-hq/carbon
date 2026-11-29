@@ -4296,6 +4296,7 @@ dependencies = [
  "dotenv",
  "env_logger",
  "log",
+ "solana-client",
  "solana-pubkey 4.4.0",
  "tokio",
 ]

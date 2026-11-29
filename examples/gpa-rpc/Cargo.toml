@@ -11,6 +11,7 @@ carbon-helius-gpa-v2-datasource = { workspace = true }
 carbon-log-metrics = { workspace = true }
 carbon-marginfi-v2-decoder = { workspace = true }
 carbon-rpc-gpa-datasource = { workspace = true }
+solana-client = { workspace = true }
 solana-pubkey = { workspace = true }
 
 dotenv = { workspace = true }
