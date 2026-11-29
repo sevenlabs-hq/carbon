@@ -7,10 +7,12 @@ import {
     snakeCase,
     TypeNode,
 } from '@codama/nodes';
+import { logWarn } from '@codama/errors';
 import { extendVisitor, mergeVisitor, pipe, visit } from '@codama/visitors-core';
 
 import { ImportMap } from './ImportMap';
 import { getDiscriminatorBytes } from './utils';
+import { sizePrefixNewtype } from './utils/helpers';
 import { formatDocComments } from './utils/render';
 import { escapeRustKeyword } from './constants/rustKeywords';
 
@@ -227,7 +229,7 @@ export function getTypeManifestVisitor(
                 },
 
                 visitEnumType(node, { self }) {
-                    const variants = node.variants.map(variant => visit(variant, self));
+                    const variants = (node.variants ?? []).map(variant => visit(variant, self));
                     const mergedImports = new ImportMap().mergeWith(...variants.map(v => v.imports));
                     const variantTypes = variants.map(v => v.type).join('\n');
                     const variantBorshTypes = variants.map(v => v.borshType).join('\n');
@@ -320,7 +322,25 @@ export function getTypeManifestVisitor(
                 },
 
                 visitSizePrefixType(node, { self }) {
-                    return visit(node.type, self);
+                    const manifest = visit(node.type, self);
+                    // borsh's own String/Vec<u8> length prefix is u32; bincode (Solana's native
+                    // programs) writes u64, and token-2022's TLV extensions use u16 but are
+                    // unpacked by spl-token-2022 rather than borsh.
+                    const width = resolveNestedTypeNode(node.prefix).format;
+                    const newtype = sizePrefixNewtype(node);
+                    if (newtype) {
+                        return {
+                            imports: manifest.imports.add(`carbon_core::deserialize::${newtype}`),
+                            type: newtype,
+                            borshType: newtype,
+                        };
+                    }
+                    if (width !== 'u32' && width !== 'u16') {
+                        logWarn(
+                            `[Rust] a ${width} size prefix on ${node.type.kind} falls back to borsh's u32 prefix, which reads the wrong width.`,
+                        );
+                    }
+                    return manifest;
                 },
 
                 visitStringType() {
@@ -335,7 +355,7 @@ export function getTypeManifestVisitor(
                     // Check if this is a nested inline struct - flatten it
                     if (isNode(node.type, 'structTypeNode')) {
                         // Flatten: visit all nested fields directly
-                        const nestedFields = node.type.fields.map(field => visit(field, self));
+                        const nestedFields = (node.type.fields ?? []).map(field => visit(field, self));
                         const mergedImports = new ImportMap().mergeWith(...nestedFields.map(f => f.imports));
                         const fieldTypes = nestedFields.map(f => f.type).join('\n');
                         const fieldBorshTypes = nestedFields.map(f => f.borshType).join('\n');
@@ -388,7 +408,7 @@ export function getTypeManifestVisitor(
                 },
 
                 visitStructType(node, { self }) {
-                    const fields = node.fields.map(field => visit(field, self));
+                    const fields = (node.fields ?? []).map(field => visit(field, self));
                     const mergedImports = new ImportMap().mergeWith(...fields.map(f => f.imports));
                     const fieldTypes = fields.map(f => f.type).join('\n');
                     const fieldBorshTypes = fields.map(f => f.borshType).join('\n');
@@ -401,7 +421,7 @@ export function getTypeManifestVisitor(
                 },
 
                 visitTupleType(node, { self }) {
-                    const items = node.items.map(item => visit(item, self));
+                    const items = (node.items ?? []).map(item => visit(item, self));
                     const mergedImports = new ImportMap().mergeWith(...items.map(i => i.imports));
                     if (items.length === 1) {
                         return {
@@ -421,12 +441,24 @@ export function getTypeManifestVisitor(
                 },
 
                 visitZeroableOptionType(node, { self }) {
+                    // Stored in full with no tag byte, so the newtype reads 32 bytes and
+                    // treats all-zero as `None`; borsh's own 1-byte tag would misalign.
+                    if (isNode(node.item, 'publicKeyTypeNode')) {
+                        return {
+                            imports: new ImportMap().add('carbon_core::deserialize::ZeroableOptionPubkey'),
+                            type: 'ZeroableOptionPubkey',
+                            borshType: 'ZeroableOptionPubkey',
+                            isOptionPubkey: true,
+                        };
+                    }
+                    logWarn(
+                        `[Rust] a tagless option on ${node.item.kind} falls back to borsh's 1-byte tag, which reads the wrong width.`,
+                    );
                     const childManifest = visit(node.item, self);
                     return {
                         imports: childManifest.imports,
                         type: `Option<${childManifest.type}>`,
                         borshType: `Option<${childManifest.borshType}>`,
-                        isOptionPubkey: childManifest.isPubkey === true,
                     };
                 },
             });

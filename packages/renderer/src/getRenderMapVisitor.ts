@@ -1,10 +1,13 @@
 import {
+    bytesTypeNode,
     camelCase,
     DefinedTypeNode,
     EnumTypeNode,
     getAllAccounts,
     getAllDefinedTypes,
     getAllInstructionsWithSubs,
+    InstructionAccountNode,
+    instructionAccountNode,
     isNode,
     optionTypeNode,
     pascalCase,
@@ -13,16 +16,23 @@ import {
     snakeCase,
     structFieldTypeNode,
     structTypeNode,
+    StructTypeNode,
     TypeNode,
 } from '@codama/nodes';
-import { RenderMap } from '@codama/renderers-core';
+import {
+    addToRenderMap,
+    type BaseFragment,
+    createRenderMap,
+    mergeRenderMaps,
+    type RenderMap,
+} from '@codama/renderers-core';
 import { extendVisitor, pipe, staticVisitor, visit } from '@codama/visitors-core';
 
 import { DiscriminatorManifest, getDiscriminatorManifest, getTypeManifestVisitor } from './getTypeManifestVisitor';
 import { getGraphQLTypeManifestVisitor } from './getGraphQLTypeManifestVisitor';
 import { ImportMap } from './ImportMap';
 import { partition, render } from './utils';
-import { isToken2022Program } from './utils/helpers';
+import { optionalNumberNewtypeFormat, tokenProgramKind } from './utils/helpers';
 import { getPostgresTypeManifestVisitor } from './getPostgresTypeManifestVisitor';
 import { FlattenedGraphQLField, flattenTypeForGraphQL } from './utils/flattenGraphqlFields';
 import {
@@ -34,6 +44,7 @@ import {
     type PackageMetadata,
 } from './cargoTomlGenerator';
 import { formatDocComments } from './utils/render';
+import { escapeRustKeyword } from './constants/rustKeywords';
 import { PostgresRowMapper, type FlattenedField } from './postgresRowMapper';
 import { checkRequiresBigArray } from './utils/postgresHelpers';
 import { LEGACY_ANCHOR_EVENT_CPI_DISCRIMINATOR, normalizeCodamaEvents, type RenderEvent } from './eventNodes';
@@ -73,32 +84,134 @@ function preserveToken2022ExtensionNullability(node: DefinedTypeNode): DefinedTy
         ...node,
         type: {
             ...node.type,
-            variants: node.type.variants.map(variant => {
-                if (!isNode(variant, 'enumStructVariantTypeNode') || !isNode(variant.struct, 'structTypeNode')) {
+            variants: (node.type.variants ?? []).map(variant => {
+                if (!isNode(variant, 'enumStructVariantTypeNode')) {
                     return variant;
                 }
 
-                const nullableFields = TOKEN_2022_NULLABLE_EXTENSION_FIELDS.get(camelCase(variant.name));
-                if (!nullableFields) {
-                    return variant;
+                const nullableFields =
+                    TOKEN_2022_NULLABLE_EXTENSION_FIELDS.get(camelCase(variant.name)) ?? new Set<string>();
+
+                const makeNullable = (struct: StructTypeNode): StructTypeNode => ({
+                    ...struct,
+                    fields: (struct.fields ?? []).map(field => {
+                        // Extension state comes from spl-token-2022's unpack, not borsh, so a
+                        // tagless option has no byte layout to preserve and keeps a real `Option`.
+                        if (isNode(field.type, 'zeroableOptionTypeNode')) {
+                            return { ...field, type: optionTypeNode(field.type.item) };
+                        }
+                        if (!nullableFields.has(camelCase(field.name)) || isOptionalType(field.type)) {
+                            return field;
+                        }
+
+                        return { ...field, type: optionTypeNode(field.type) };
+                    }),
+                });
+
+                // A variant struct may be wrapped in a size prefix (the TLV length).
+                if (isNode(variant.struct, 'sizePrefixTypeNode') && isNode(variant.struct.type, 'structTypeNode')) {
+                    return { ...variant, struct: { ...variant.struct, type: makeNullable(variant.struct.type) } };
                 }
-
-                return {
-                    ...variant,
-                    struct: {
-                        ...variant.struct,
-                        fields: variant.struct.fields.map(field => {
-                            if (!nullableFields.has(camelCase(field.name)) || isOptionalType(field.type)) {
-                                return field;
-                            }
-
-                            return { ...field, type: optionTypeNode(field.type) };
-                        }),
-                    },
-                };
+                if (isNode(variant.struct, 'structTypeNode')) {
+                    return { ...variant, struct: makeNullable(variant.struct) };
+                }
+                return variant;
             }),
         },
     };
+}
+
+// borsh's derive always reads a one-byte enum tag, so an enum declaring a wider
+// one (bincode's u32, token-2022's u16) would misread every byte after it. Such
+// enums get hand-written impls built from this layout instead.
+function wideEnumTag(node: EnumTypeNode) {
+    const format = resolveNestedTypeNode(node.size).format;
+    if (format !== 'u16' && format !== 'u32' && format !== 'u64') {
+        return undefined;
+    }
+
+    return {
+        format,
+        variants: (node.variants ?? []).map((variant, index) => {
+            const name = pascalCase(variant.name);
+            const tag = variant.discriminator ?? index;
+            if (isNode(variant, 'enumStructVariantTypeNode')) {
+                const fields = resolveNestedTypeNode(variant.struct).fields ?? [];
+                return { name, tag, fields: fields.map(field => escapeRustKeyword(snakeCase(field.name))) };
+            }
+            if (isNode(variant, 'enumTupleVariantTypeNode')) {
+                return { name, tag, arity: (resolveNestedTypeNode(variant.tuple).items ?? []).length };
+            }
+            return { name, tag };
+        }),
+    };
+}
+
+const STAKE_PROGRAM_ID = 'Stake11111111111111111111111111111111111111';
+const CLOCK_SYSVAR = { name: 'clockSysvar', address: 'SysvarC1ock11111111111111111111111111111111' };
+const RENT_SYSVAR = { name: 'rentSysvar', address: 'SysvarRent111111111111111111111111111111111' };
+const STAKE_HISTORY = { name: 'stakeHistory', address: 'SysvarStakeHistory1111111111111111111111111' };
+const STAKE_CONFIG = { name: 'unused', address: 'StakeConfig11111111111111111111111111111111' };
+
+// Stake instructions carried these accounts before interface 5.0 dropped them,
+// keyed by their old position. The program still accepts them and most clients
+// still send them, so each goes back as an optional account that is taken only
+// when the account in that position has its address.
+const STAKE_LEGACY_ACCOUNTS = new Map([
+    ['initialize', [[1, RENT_SYSVAR]]],
+    ['initializeChecked', [[1, RENT_SYSVAR]]],
+    ['authorize', [[1, CLOCK_SYSVAR]]],
+    ['authorizeChecked', [[1, CLOCK_SYSVAR]]],
+    ['authorizeWithSeed', [[2, CLOCK_SYSVAR]]],
+    ['authorizeCheckedWithSeed', [[2, CLOCK_SYSVAR]]],
+    [
+        'delegateStake',
+        [
+            [2, CLOCK_SYSVAR],
+            [3, STAKE_HISTORY],
+            [4, STAKE_CONFIG],
+        ],
+    ],
+    [
+        'withdraw',
+        [
+            [2, CLOCK_SYSVAR],
+            [3, STAKE_HISTORY],
+        ],
+    ],
+    ['deactivate', [[1, CLOCK_SYSVAR]]],
+    [
+        'merge',
+        [
+            [2, CLOCK_SYSVAR],
+            [3, STAKE_HISTORY],
+        ],
+    ],
+] as [string, [number, { name: string; address: string }][]][]);
+
+function withLegacyStakeAccounts(
+    programId: string | undefined,
+    instructionName: string,
+    accounts: InstructionAccountNode[],
+): (InstructionAccountNode & { matchAddress?: string })[] {
+    const legacy = programId === STAKE_PROGRAM_ID ? STAKE_LEGACY_ACCOUNTS.get(instructionName) : undefined;
+    if (!legacy) {
+        return accounts;
+    }
+
+    const withLegacy: (InstructionAccountNode & { matchAddress?: string })[] = [...accounts];
+    for (const [position, { name, address }] of legacy) {
+        withLegacy.splice(position, 0, {
+            ...instructionAccountNode({ name, isWritable: false, isSigner: false, isOptional: true }),
+            matchAddress: address,
+        });
+    }
+    return withLegacy;
+}
+
+// Codama's RenderMap is an immutable map of path to fragment; this keeps call sites passing plain strings.
+function addFile(renderMap: RenderMap<BaseFragment>, path: string, content: string): RenderMap<BaseFragment> {
+    return addToRenderMap(renderMap, path, { content });
 }
 
 export type GetRenderMapOptions = {
@@ -151,7 +264,7 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
     let requiresSerdeBigArray = false;
 
     return pipe(
-        staticVisitor(() => new RenderMap(), {
+        staticVisitor(() => createRenderMap(), {
             keys: ['rootNode', 'programNode', 'instructionNode', 'accountNode', 'definedTypeNode'],
         }),
         v =>
@@ -163,7 +276,7 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
 
                     if (node.data.kind == 'structTypeNode') {
                         const [discriminatorArguments, regularArguments] = partition(
-                            node.data.fields,
+                            node.data.fields ?? [],
                             arg => arg.name == 'discriminator',
                         );
 
@@ -209,7 +322,7 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                     // Add token-2022 specific imports for accounts that need extension handling
                     // Note: StateWithExtensions is used in accounts/mod.rs, not in individual account files
                     // Extension is only needed for Mint and Token accounts (not Multisig)
-                    if (isToken2022Program(currentProgram)) {
+                    if (tokenProgramKind(currentProgram?.publicKey) === 'token-2022') {
                         const accountNameLower = node.name.toLowerCase();
                         if (accountNameLower === 'mint' || accountNameLower === 'token') {
                             imports.add('spl_token_2022::extension::BaseStateWithExtensions');
@@ -234,7 +347,9 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                             ? getDiscriminatorManifest(discriminators, currentProgram?.name, discriminatorNames)
                             : undefined;
 
-                    const flatFields = rowMapper.flattenType(newNode.data, [], [], new Set());
+                    const flatFields = rowMapper.flattenType(newNode.data, [], [], new Set(), {
+                        remainderAsNewtype: false,
+                    });
                     const postgresImports = new ImportMap()
                         .add('carbon_core::account::AccountMetadata')
                         .add('carbon_core::postgres::metadata::AccountRowMetadata');
@@ -246,13 +361,14 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                     const formattedAccountDocs =
                         newNode.docs && newNode.docs.length > 0 ? formatDocComments(newNode.docs, '') : '';
 
-                    let renderMap = new RenderMap().add(
+                    let renderMap = addFile(
+                        createRenderMap(),
                         `src/accounts/${snakeCase(node.name)}.rs`,
                         render('accountsPage.njk', {
                             account: { ...newNode, formattedDocs: formattedAccountDocs },
                             imports: imports.toString(),
                             program: currentProgram,
-                            originalProgramName: currentProgram?.name,
+                            tokenProgramKind: tokenProgramKind(currentProgram?.publicKey),
                             discriminatorManifest,
                             typeManifest,
                         }),
@@ -260,7 +376,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
 
                     // Only generate postgres files if not in generic mode and withPostgres is enabled
                     if (options.postgresMode !== 'generic' && options.withPostgres !== false) {
-                        renderMap.add(
+                        renderMap = addFile(
+                            renderMap,
                             `src/accounts/postgres/${snakeCase(node.name)}_row.rs`,
                             render('postgresRowPage.njk', {
                                 entityDocs: node.docs,
@@ -287,7 +404,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                                 options.postgresMode === 'generic' || options.withPostgres === false
                                     ? 'graphqlSchemaPageGeneric.njk'
                                     : 'graphqlSchemaPage.njk';
-                            renderMap.add(
+                            renderMap = addFile(
+                                renderMap,
                                 `src/accounts/graphql/${snakeCase(node.name)}_schema.rs`,
                                 render(schemaTemplate, {
                                     entityDocs: node.docs,
@@ -305,7 +423,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
 
                 visitDefinedType(node) {
                     const isToken2022Extension =
-                        isToken2022Program(currentProgram) && (node.name === 'Extension' || node.name === 'extension');
+                        tokenProgramKind(currentProgram?.publicKey) === 'token-2022' &&
+                        (node.name === 'Extension' || node.name === 'extension');
                     const renderedNode = isToken2022Extension ? preserveToken2022ExtensionNullability(node) : node;
                     const typeManifest = visit(renderedNode.type, typeManifestVisitor);
                     const imports = new ImportMap().mergeWithManifest(typeManifest);
@@ -362,18 +481,27 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                     let isOptionalBoolWrapper = false;
                     if (
                         isNode(renderedNode.type, 'tupleTypeNode') &&
-                        renderedNode.type.items.length === 1 &&
-                        isNode(renderedNode.type.items[0], 'booleanTypeNode')
+                        (renderedNode.type.items ?? []).length === 1 &&
+                        isNode((renderedNode.type.items ?? [])[0], 'booleanTypeNode')
                     ) {
                         isOptionalBoolWrapper = true;
                         optionalBoolWrapperTypes.add(node.name);
                     }
 
-                    // Add token-2022 specific imports for Extension type
-                    // Use case-insensitive check to match impl block condition
-                    const isToken2022ForImports = isToken2022Program(currentProgram);
-                    const isExtensionTypeForImports = node.name === 'Extension' || node.name === 'extension';
-                    if (isToken2022ForImports && isExtensionTypeForImports) {
+                    // `OptionU64`-style trailing arg: decodes as 0 when absent.
+                    const tupleItems = isNode(renderedNode.type, 'tupleTypeNode')
+                        ? (renderedNode.type.items ?? [])
+                        : [];
+                    const numberFormat = optionalNumberNewtypeFormat(node.name);
+                    const optionalNumberWrapper =
+                        numberFormat &&
+                        tupleItems.length === 1 &&
+                        isNode(tupleItems[0], 'numberTypeNode') &&
+                        tupleItems[0].format === numberFormat
+                            ? { format: numberFormat, size: Number(numberFormat.slice(1)) / 8 }
+                            : undefined;
+
+                    if (isToken2022Extension) {
                         imports.add('spl_token_2022::extension::StateWithExtensions');
                         imports.add('spl_token_2022::extension::BaseStateWithExtensions as _');
                         imports.add('spl_token_2022::extension::ExtensionType');
@@ -388,21 +516,18 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         typeManifest,
                         needsNewtypeWrapper,
                         isOptionalBoolWrapper,
+                        optionalNumberWrapper,
+                        enumTag: isNode(renderedNode.type, 'enumTypeNode') ? wideEnumTag(renderedNode.type) : undefined,
                         arraySize,
                         program: currentProgram,
-                        originalProgramName: currentProgram?.name,
                     });
 
-                    // Add Extension impl block for token-2022
-                    // Check both program name and node name (case-insensitive for node name)
-                    const isToken2022 = isToken2022Program(currentProgram);
-                    const isExtensionType = node.name === 'Extension' || node.name === 'extension';
-                    if (isToken2022 && isExtensionType) {
+                    if (isToken2022Extension) {
                         const extensionImpl = render('extensionImpl.njk', {});
                         typeContent += '\n\n' + extensionImpl;
                     }
 
-                    let renderMap = new RenderMap().add(`src/types/${snakeCase(node.name)}.rs`, typeContent);
+                    let renderMap = addFile(createRenderMap(), `src/types/${snakeCase(node.name)}.rs`, typeContent);
 
                     for (let event of renderEvents) {
                         if (camelCase(event.name) == node.name) {
@@ -418,7 +543,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
         }`,
                             };
 
-                            renderMap.add(
+                            renderMap = addFile(
+                                renderMap,
                                 `src/events/${snakeCase(node.name)}.rs`,
                                 render('eventsPage.njk', {
                                     event: node,
@@ -433,14 +559,15 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                     // GraphQL generation for structs and enums - if withGraphql is enabled
                     if (options.withGraphql !== false) {
                         if (node.type.kind === 'structTypeNode') {
-                            if (node.type.fields.length > 0) {
+                            if ((node.type.fields ?? []).length > 0) {
                                 const graphqlFields = flattenTypeForGraphQL(node.type, [], [], new Set());
                                 const graphqlImports = new ImportMap().add('juniper::GraphQLObject');
                                 graphqlFields.forEach((f: FlattenedGraphQLField) => {
                                     graphqlImports.mergeWith(f.graphqlManifest.imports);
                                 });
 
-                                renderMap.add(
+                                renderMap = addFile(
+                                    renderMap,
                                     `src/types/graphql/${snakeCase(node.name)}_schema.rs`,
                                     render('graphqlTypeSchemaPage.njk', {
                                         entityDocs: node.docs,
@@ -454,7 +581,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                                 const emptyStructImports = new ImportMap().add(
                                     'carbon_core::graphql::primitives::Json',
                                 );
-                                renderMap.add(
+                                renderMap = addFile(
+                                    renderMap,
                                     `src/types/graphql/${snakeCase(node.name)}_schema.rs`,
                                     render('graphqlEmptyStructSchemaPage.njk', {
                                         entityDocs: node.docs,
@@ -464,7 +592,9 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                                 );
                             }
                         } else if (node.type.kind === 'enumTypeNode') {
-                            const isFieldless = node.type.variants.every(v => v.kind === 'enumEmptyVariantTypeNode');
+                            const isFieldless = (node.type.variants ?? []).every(
+                                v => v.kind === 'enumEmptyVariantTypeNode',
+                            );
                             const imports = new ImportMap();
                             if (isFieldless) {
                                 imports.add('juniper::GraphQLEnum');
@@ -472,14 +602,15 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                                 imports.add('serde_json');
                                 imports.add('carbon_core::graphql::primitives::Json');
                             }
-                            renderMap.add(
+                            renderMap = addFile(
+                                renderMap,
                                 `src/types/graphql/${snakeCase(node.name)}_schema.rs`,
                                 render('graphqlEnumSchemaPage.njk', {
                                     entityDocs: node.docs,
                                     entityName: node.name,
                                     imports: imports.toString(),
                                     isFieldless,
-                                    variants: node.type.variants.map(v => ({
+                                    variants: (node.type.variants ?? []).map(v => ({
                                         name: v.name,
                                         docs: [],
                                     })),
@@ -491,7 +622,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                             const imports = graphqlManifest.imports.toString();
                             const importSection = imports ? `${imports}\n\n` : '';
 
-                            renderMap.add(
+                            renderMap = addFile(
+                                renderMap,
                                 `src/types/graphql/${snakeCase(node.name)}_schema.rs`,
                                 `${importSection}pub type ${pascalCase(node.name)}GraphQL = ${graphqlManifest.graphqlType};\n`,
                             );
@@ -526,12 +658,31 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         }
                     }
 
-                    const [discriminatorArguments, regularArguments] = partition(node.arguments, arg =>
+                    const [discriminatorArguments, partitionedArguments] = partition(node.arguments ?? [], arg =>
                         discriminatorFieldNames.has(arg.name),
                     );
 
+                    // An unprefixed trailing string/bytes (SPL Memo) takes the rest of the data.
+                    const lastArgument = partitionedArguments[partitionedArguments.length - 1];
+                    const hasRemainderArgument =
+                        !!lastArgument &&
+                        (isNode(lastArgument.type, 'stringTypeNode') || isNode(lastArgument.type, 'bytesTypeNode'));
+                    const regularArguments = hasRemainderArgument
+                        ? [...partitionedArguments.slice(0, -1), { ...lastArgument, type: bytesTypeNode() }]
+                        : partitionedArguments;
+
                     const argumentTypes = regularArguments.map(arg => {
-                        const manifest = visit(arg.type, typeManifestVisitor);
+                        let manifest = visit(arg.type, typeManifestVisitor);
+                        // A trailing list with no count (token's `batch`) is read until the data
+                        // runs out; borsh's own `Vec` prefix is a u32 count.
+                        if (isNode(arg.type, 'arrayTypeNode') && isNode(arg.type.count, 'remainderCountNode')) {
+                            manifest = {
+                                ...manifest,
+                                imports: manifest.imports.add('carbon_core::deserialize::RemainderVec'),
+                                type: manifest.type.replace(/^Vec</, 'RemainderVec<'),
+                                borshType: manifest.borshType.replace(/^Vec</, 'RemainderVec<'),
+                            };
+                        }
                         imports.mergeWithManifest(manifest);
 
                         // Newtype wrapper handles serialization itself, so don't apply BigArray
@@ -582,7 +733,11 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                     const uniqueAccounts = [];
                     const seenFieldNames = new Set();
 
-                    for (const account of newNode.accounts) {
+                    for (const account of withLegacyStakeAccounts(
+                        currentProgram?.publicKey,
+                        node.name,
+                        newNode.accounts ?? [],
+                    )) {
                         const fieldName = snakeCase(account.name);
                         if (!seenFieldNames.has(fieldName)) {
                             seenFieldNames.add(fieldName);
@@ -614,6 +769,7 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         [],
                         [],
                         new Set(),
+                        { remainderAsNewtype: true },
                     );
                     const postgresImports = new ImportMap()
                         .add('carbon_core::instruction::InstructionMetadata')
@@ -622,10 +778,12 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         postgresImports.mergeWith(f.postgresManifest.imports);
                     });
 
-                    let renderMap = new RenderMap().add(
+                    let renderMap = addFile(
+                        createRenderMap(),
                         `src/instructions/${snakeCase(node.name)}.rs`,
                         render('instructionsPage.njk', {
                             argumentTypes,
+                            hasRemainderArgument,
                             imports: imports.toString(),
                             instruction: instructionWithUniqueAccounts,
                             discriminatorManifest,
@@ -636,7 +794,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
 
                     // Only generate postgres files if not in generic mode and withPostgres is enabled
                     if (options.postgresMode !== 'generic' && options.withPostgres !== false) {
-                        renderMap.add(
+                        renderMap = addFile(
+                            renderMap,
                             `src/instructions/postgres/${snakeCase(node.name)}_row.rs`,
                             render('postgresRowPage.njk', {
                                 entityDocs: node.docs,
@@ -677,7 +836,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                             options.postgresMode === 'generic' || options.withPostgres === false
                                 ? 'graphqlSchemaPageGeneric.njk'
                                 : 'graphqlSchemaPage.njk';
-                        renderMap.add(
+                        renderMap = addFile(
+                            renderMap,
                             `src/instructions/graphql/${snakeCase(node.name)}_schema.rs`,
                             render(schemaTemplate, {
                                 entityDocs: node.docs,
@@ -694,14 +854,13 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
 
                 visitProgram(node, { self }) {
                     currentProgram = node;
-                    const renderMap = new RenderMap()
-                        .mergeWith(...node.accounts.map(account => visit(account, self)))
-                        .mergeWith(...node.definedTypes.map(type => visit(type, self)))
-                        .mergeWith(
-                            ...getAllInstructionsWithSubs(node, {
-                                leavesOnly: !renderParentInstructions,
-                            }).map(ix => visit(ix, self)),
-                        );
+                    const renderMap = mergeRenderMaps([
+                        ...(node.accounts ?? []).map(account => visit(account, self)),
+                        ...(node.definedTypes ?? []).map(type => visit(type, self)),
+                        ...getAllInstructionsWithSubs(node, {
+                            leavesOnly: !renderParentInstructions,
+                        }).map(ix => visit(ix, self)),
+                    ]);
 
                     currentProgram = null;
                     return renderMap;
@@ -737,8 +896,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
 
                     // Override program.name with packageName if provided (for custom decoder names)
                     // Keep original format - template filter will handle PascalCase conversion
-                    const originalProgramName = program.name || '';
-                    const programName = options.packageName || originalProgramName || 'decoder';
+                    const programName = options.packageName || program.name || 'decoder';
+                    const tokenKind = tokenProgramKind(program.publicKey);
 
                     const programWithCustomName = {
                         ...program,
@@ -766,7 +925,7 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                             // Typed mode: accounts with structTypeNode and fields, or any instructions exist
                             return (
                                 accountsToExport.some(
-                                    acc => acc.data.kind === 'structTypeNode' && acc.data.fields.length > 0,
+                                    acc => acc.data.kind === 'structTypeNode' && (acc.data.fields ?? []).length > 0,
                                 ) || instructionsToExport.length > 0
                             );
                         }
@@ -779,7 +938,7 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         program: programWithCustomName,
                         root: renderRoot,
                         packageName: options.packageName,
-                        originalProgramName: originalProgramName, // Keep original program name for token-2022 checks
+                        tokenProgramKind: tokenKind,
                         hasAnchorEvents,
                         hasGraphQLFields,
                         events: renderEvents,
@@ -792,7 +951,7 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         withBase58: options.withBase58 ?? false,
                     };
 
-                    const map = new RenderMap();
+                    let map: RenderMap<BaseFragment> = createRenderMap();
 
                     // Generate mod files
                     // Build mod-level imports via ImportMap
@@ -800,18 +959,18 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         .add('crate::PROGRAM_ID')
                         .add(`crate::${pascalCase(programName)}Decoder`);
 
-                    // Add token-2022 specific imports for StateWithExtensions unpacking
-                    if (isToken2022Program(program, originalProgramName)) {
+                    if (tokenKind) {
                         accountsModImports.add('solana_program_pack::Pack');
                         // StateWithExtensions is used directly in unpack() calls, no import needed
                     }
 
-                    map.add(
+                    map = addFile(
+                        map,
                         'src/accounts/mod.rs',
                         render('accountsMod.njk', { ...ctx, imports: accountsModImports.toString() }),
                     );
                     if (options.postgresMode !== 'generic' && options.withPostgres !== false) {
-                        map.add('src/accounts/postgres/mod.rs', render('accountsPostgresMod.njk', ctx));
+                        map = addFile(map, 'src/accounts/postgres/mod.rs', render('accountsPostgresMod.njk', ctx));
                     }
                     if (options.withGraphql !== false) {
                         const accountsGraphqlTemplate =
@@ -819,7 +978,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                                 ? 'accountsGraphqlModGeneric.njk'
                                 : 'accountsGraphqlMod.njk';
                         const accountsGraphqlImports = new ImportMap().add('juniper::GraphQLObject');
-                        map.add(
+                        map = addFile(
+                            map,
                             'src/accounts/graphql/mod.rs',
                             render(accountsGraphqlTemplate, { ...ctx, imports: accountsGraphqlImports.toString() }),
                         );
@@ -828,12 +988,17 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         const instructionsModImports = new ImportMap()
                             .add('crate::PROGRAM_ID')
                             .add(`crate::${pascalCase(programName)}Decoder`);
-                        map.add(
+                        map = addFile(
+                            map,
                             'src/instructions/mod.rs',
                             render('instructionsMod.njk', { ...ctx, imports: instructionsModImports.toString() }),
                         );
                         if (options.postgresMode !== 'generic' && options.withPostgres !== false) {
-                            map.add('src/instructions/postgres/mod.rs', render('instructionsPostgresMod.njk', ctx));
+                            map = addFile(
+                                map,
+                                'src/instructions/postgres/mod.rs',
+                                render('instructionsPostgresMod.njk', ctx),
+                            );
                         }
                         if (options.withGraphql !== false) {
                             const instructionsGraphqlTemplate =
@@ -845,7 +1010,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                             const instructionsWithSchemas = instructionsToExport.filter(inst =>
                                 instructionsWithGraphQLSchemas.has(inst.name),
                             );
-                            map.add(
+                            map = addFile(
+                                map,
                                 'src/instructions/graphql/mod.rs',
                                 render(instructionsGraphqlTemplate, {
                                     ...ctx,
@@ -860,7 +1026,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         const eventInstructionImports = new ImportMap()
                             .add('carbon_core::borsh')
                             .add('carbon_core::deserialize::ArrangeAccounts');
-                        map.add(
+                        map = addFile(
+                            map,
                             'src/instructions/cpi_event.rs',
                             render('eventInstructionPage.njk', { ...ctx, imports: eventInstructionImports.toString() }),
                         );
@@ -869,7 +1036,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                                 .add('carbon_core::postgres::metadata::InstructionRowMetadata')
                                 .add('carbon_core::instruction::InstructionMetadata')
                                 .add('super::super::cpi_event::CpiEvent');
-                            map.add(
+                            map = addFile(
+                                map,
                                 'src/instructions/postgres/cpi_event_row.rs',
                                 render('eventInstructionRowPage.njk', {
                                     ...ctx,
@@ -885,18 +1053,19 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                             const cpiEventSchemaImports = new ImportMap()
                                 .add('juniper::GraphQLObject')
                                 .add('serde_json');
-                            map.add(
+                            map = addFile(
+                                map,
                                 'src/instructions/graphql/cpi_event_schema.rs',
                                 render(cpiEventSchemaTemplate, { ...ctx, imports: cpiEventSchemaImports.toString() }),
                             );
                         }
-                        map.add('src/events/mod.rs', render('eventsMod.njk', ctx));
+                        map = addFile(map, 'src/events/mod.rs', render('eventsMod.njk', ctx));
                     }
 
                     if (definedTypesToExport.length > 0) {
-                        map.add('src/types/mod.rs', render('typesMod.njk', ctx));
+                        map = addFile(map, 'src/types/mod.rs', render('typesMod.njk', ctx));
                         if (options.withGraphql !== false) {
-                            map.add('src/types/graphql/mod.rs', render('typesGraphqlMod.njk', ctx));
+                            map = addFile(map, 'src/types/graphql/mod.rs', render('typesGraphqlMod.njk', ctx));
                         }
                     }
 
@@ -912,13 +1081,17 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                             options.postgresMode === 'generic' || options.withPostgres === false
                                 ? accountsToExport.length > 0
                                 : accountsToExport.some(
-                                      acc => acc.data.kind === 'structTypeNode' && acc.data.fields.length > 0,
+                                      acc => acc.data.kind === 'structTypeNode' && (acc.data.fields ?? []).length > 0,
                                   );
                         const hasActualGraphQLFields =
                             hasAnchorEvents || hasAccountsWithFields || instructionsWithSchemas.length > 0;
 
-                        map.add('src/graphql/mod.rs', render('graphqlRootMod.njk', { ...ctx, hasActualGraphQLFields }));
-                        map.add('src/graphql/context.rs', render('graphqlContextPage.njk', ctx));
+                        map = addFile(
+                            map,
+                            'src/graphql/mod.rs',
+                            render('graphqlRootMod.njk', { ...ctx, hasActualGraphQLFields }),
+                        );
+                        map = addFile(map, 'src/graphql/context.rs', render('graphqlContextPage.njk', ctx));
 
                         // Only generate query.rs if there are GraphQL fields to expose
                         if (hasActualGraphQLFields) {
@@ -928,7 +1101,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                                 const graphqlQueryGenericImports = new ImportMap().add(
                                     'juniper::{graphql_object, FieldResult}',
                                 );
-                                map.add(
+                                map = addFile(
+                                    map,
                                     'src/graphql/query.rs',
                                     render('graphqlQueryPageGeneric.njk', {
                                         ...ctx,
@@ -945,7 +1119,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                                 if (hasAccountsWithFields) {
                                     graphqlQueryImports.add('std::str::FromStr');
                                 }
-                                map.add(
+                                map = addFile(
+                                    map,
                                     'src/graphql/query.rs',
                                     render('graphqlQueryPage.njk', {
                                         ...ctx,
@@ -958,12 +1133,12 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         }
                     }
 
-                    map.add('src/lib.rs', render('lib.njk', ctx));
+                    map = addFile(map, 'src/lib.rs', render('lib.njk', ctx));
 
                     const cargoToml = generateDecoderCargoToml({
                         packageName: options.packageName,
                         programName: programName,
-                        originalProgramName: originalProgramName, // Pass original program name for token-2022 checks
+                        tokenProgramKind: tokenKind,
                         version: options.version,
                         versionName: options.versionName,
                         withPostgres: options.withPostgres !== false,
@@ -975,7 +1150,7 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         workspaceDeps: options.workspaceDeps,
                         packageMetadata: options.packageMetadata,
                     });
-                    map.add('Cargo.toml', cargoToml);
+                    map = addFile(map, 'Cargo.toml', cargoToml);
 
                     if (hasPackageMetadata(options.packageMetadata)) {
                         const readmeDisplayName = getReadmeDisplayName(
@@ -986,7 +1161,8 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         // Same rule as generateDecoderCargoToml: workspace deps mean the crate lives in the Carbon repo.
                         const inCarbonWorkspace =
                             options.workspaceDeps !== undefined ? options.workspaceDeps : options.standalone === false;
-                        map.add(
+                        map = addFile(
+                            map,
                             'README.md',
                             generateDecoderReadme({
                                 displayName: readmeDisplayName,
@@ -997,7 +1173,7 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         );
                     }
 
-                    return map.mergeWith(programRenderMap);
+                    return mergeRenderMaps([map, programRenderMap]);
                 },
             }),
     );
