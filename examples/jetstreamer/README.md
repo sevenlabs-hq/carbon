@@ -1,6 +1,6 @@
 # Jetstreamer Example
 
-This example demonstrates how to backfill historical Token-2022 activity over a slot range via the Jetstream API (Solana Foundation's Old Faithful archive). It downloads every block in the range and filters the transactions in Carbon, uses multi-threaded fetch for higher throughput than serial RPC polling, and exits once the last slot of the range is processed.
+This example demonstrates how to backfill historical Token-2022 activity over a slot range via the Jetstream API (Solana Foundation's Old Faithful archive). It downloads every block in the range and filters the transactions in Carbon, uses multi-threaded fetch for higher throughput than serial RPC polling, and exits once the last slot of the range is processed, for a range in an epoch Old Faithful has archived.
 
 ## Setup Instructions
 
@@ -47,4 +47,4 @@ After building, run the pipeline using:
 cargo run --release -p jetstreamer-carbon-example
 ```
 
-The pipeline processes the configured slot range and exits after its last slot. Throughput depends on your bandwidth and `WORKER_COUNT`. Keep the download size above in mind before you widen `START_SLOT` / `END_SLOT`.
+The pipeline processes the configured slot range and exits after its last slot. Old Faithful holds only finished epochs, so for slots it hasn't archived yet the example keeps retrying the download and doesn't exit. Throughput depends on your bandwidth and `WORKER_COUNT`. Keep the download size above in mind before you widen `START_SLOT` / `END_SLOT`.
