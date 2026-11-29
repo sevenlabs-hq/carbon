@@ -15,13 +15,14 @@ use {
     },
     carbon_log_metrics::LogMetrics,
     solana_client::{
-        nonblocking::rpc_client::RpcClient, rpc_client::GetConfirmedSignaturesForAddress2Config,
+        client_error::ClientError, nonblocking::rpc_client::RpcClient,
+        rpc_client::GetConfirmedSignaturesForAddress2Config, rpc_config::RpcTransactionConfig,
     },
     solana_commitment_config::CommitmentConfig,
     solana_pubkey::Pubkey,
     solana_signature::Signature,
     solana_transaction_status::UiTransactionEncoding,
-    std::{env, sync::Arc, time::Duration},
+    std::{env, error::Error, sync::Arc, time::Duration},
     tokio::sync::mpsc::Sender,
     tokio_util::sync::CancellationToken,
 };
@@ -32,14 +33,51 @@ static FETCHED: Counter = Counter::new(
 );
 static FETCH_FAILURES: Counter = Counter::new(
     "custom_http_poll_fetch_failures_total",
-    "Transient fetch failures retried by the custom HTTP-poll datasource",
+    "Failed RPC requests of the custom HTTP-poll datasource",
 );
+
+const MAX_FETCH_ATTEMPTS: u32 = 3;
 
 pub struct HttpPollDatasource {
     pub rpc_url: String,
     pub program: Pubkey,
     pub poll_interval: Duration,
     pub batch_limit: usize,
+}
+
+impl HttpPollDatasource {
+    async fn new_signatures(
+        &self,
+        rpc: &RpcClient,
+        until: Option<Signature>,
+    ) -> Result<Vec<Signature>, Box<dyn Error + Send + Sync>> {
+        let mut signatures = Vec::new();
+        let mut before = None;
+
+        loop {
+            let page = rpc
+                .get_signatures_for_address_with_config(
+                    &self.program,
+                    GetConfirmedSignaturesForAddress2Config {
+                        before,
+                        until,
+                        limit: Some(self.batch_limit),
+                        commitment: Some(CommitmentConfig::confirmed()),
+                    },
+                )
+                .await?;
+            let full_page = page.len() == self.batch_limit;
+
+            for info in &page {
+                signatures.push(info.signature.parse::<Signature>()?);
+            }
+
+            if until.is_none() || !full_page {
+                return Ok(signatures);
+            }
+            before = signatures.last().copied();
+        }
+    }
 }
 
 #[async_trait]
@@ -54,12 +92,11 @@ impl Datasource for HttpPollDatasource {
         registry.register_counter(&FETCHED);
         registry.register_counter(&FETCH_FAILURES);
 
-        let rpc = Arc::new(RpcClient::new_with_commitment(
-            self.rpc_url.clone(),
-            CommitmentConfig::confirmed(),
-        ));
+        let rpc =
+            RpcClient::new_with_commitment(self.rpc_url.clone(), CommitmentConfig::confirmed());
 
         let mut last_seen: Option<Signature> = None;
+        let mut failed: Vec<(Signature, u32)> = Vec::new();
 
         loop {
             if cancellation_token.is_cancelled() {
@@ -67,19 +104,8 @@ impl Datasource for HttpPollDatasource {
                 return Ok(());
             }
 
-            let sigs = match rpc
-                .get_signatures_for_address_with_config(
-                    &self.program,
-                    GetConfirmedSignaturesForAddress2Config {
-                        before: None,
-                        until: last_seen,
-                        limit: Some(self.batch_limit),
-                        commitment: Some(CommitmentConfig::confirmed()),
-                    },
-                )
-                .await
-            {
-                Ok(sigs) => sigs,
+            let signatures = match self.new_signatures(&rpc, last_seen).await {
+                Ok(signatures) => signatures,
                 Err(e) => {
                     FETCH_FAILURES.inc();
                     log::warn!("getSignaturesForAddress failed: {e}; backing off");
@@ -90,86 +116,38 @@ impl Datasource for HttpPollDatasource {
                 }
             };
 
-            if sigs.is_empty() {
-                if cancel_aware_sleep(&cancellation_token, self.poll_interval).await {
-                    return Ok(());
-                }
-                continue;
+            if let Some(newest) = signatures.first() {
+                last_seen = Some(*newest);
             }
 
-            for sig_info in sigs.iter() {
+            let mut batch = std::mem::take(&mut failed);
+            batch.extend(signatures.into_iter().rev().map(|signature| (signature, 1)));
+
+            for (signature, attempt) in batch {
                 if cancellation_token.is_cancelled() {
                     return Ok(());
                 }
 
-                let signature: Signature = match sig_info.signature.parse() {
-                    Ok(s) => s,
-                    Err(e) => {
-                        log::warn!("unparseable signature {}: {e}", sig_info.signature);
-                        continue;
-                    }
-                };
-
-                let tx = match rpc
-                    .get_transaction_with_config(
-                        &signature,
-                        solana_client::rpc_config::RpcTransactionConfig {
-                            encoding: Some(UiTransactionEncoding::Base64),
-                            commitment: Some(CommitmentConfig::confirmed()),
-                            max_supported_transaction_version: Some(1),
-                        },
-                    )
-                    .await
-                {
-                    Ok(t) => t,
+                let update = match fetch_update(&rpc, signature).await {
+                    Ok(Some(update)) => update,
+                    Ok(None) => continue,
                     Err(e) => {
                         FETCH_FAILURES.inc();
-                        log::warn!("getTransaction({signature}) failed: {e}");
+                        if attempt < MAX_FETCH_ATTEMPTS {
+                            log::warn!("getTransaction({signature}) failed: {e}; retrying on the next poll");
+                            failed.push((signature, attempt + 1));
+                        } else {
+                            log::error!("getTransaction({signature}) failed {attempt} times, skipping it: {e}");
+                        }
                         continue;
                     }
                 };
-
-                let Some(decoded) = tx.transaction.transaction.decode() else {
-                    log::warn!("failed to decode transaction {signature}");
-                    continue;
-                };
-
-                let Some(meta_original) = tx.transaction.meta else {
-                    log::warn!("missing transaction metadata for {signature}");
-                    continue;
-                };
-
-                if meta_original.status.is_err() {
-                    log::debug!("skipping failed transaction {signature}");
-                    continue;
-                }
-
-                let Ok(meta) = transaction_metadata_from_original_meta(meta_original) else {
-                    log::warn!("failed to convert transaction metadata for {signature}");
-                    continue;
-                };
-
-                let update = Update::Transaction(Box::new(TransactionUpdate {
-                    signature,
-                    transaction: decoded,
-                    meta,
-                    is_vote: false,
-                    slot: tx.slot,
-                    index: None,
-                    block_time: tx.block_time,
-                    block_hash: None,
-                    bank_id: None,
-                }));
 
                 if sender.send((update, id.clone())).await.is_err() {
                     log::info!("pipeline closed, stopping custom datasource");
                     return Ok(());
                 }
                 FETCHED.inc();
-            }
-
-            if let Some(top) = sigs.first() {
-                last_seen = top.signature.parse().ok();
             }
 
             if cancel_aware_sleep(&cancellation_token, self.poll_interval).await {
@@ -181,6 +159,54 @@ impl Datasource for HttpPollDatasource {
     fn update_types(&self) -> Vec<UpdateType> {
         vec![UpdateType::Transaction]
     }
+}
+
+async fn fetch_update(
+    rpc: &RpcClient,
+    signature: Signature,
+) -> Result<Option<Update>, ClientError> {
+    let tx = rpc
+        .get_transaction_with_config(
+            &signature,
+            RpcTransactionConfig {
+                encoding: Some(UiTransactionEncoding::Base64),
+                commitment: Some(CommitmentConfig::confirmed()),
+                max_supported_transaction_version: Some(1),
+            },
+        )
+        .await?;
+
+    let Some(decoded) = tx.transaction.transaction.decode() else {
+        log::warn!("failed to decode transaction {signature}");
+        return Ok(None);
+    };
+
+    let Some(meta_original) = tx.transaction.meta else {
+        log::warn!("missing transaction metadata for {signature}");
+        return Ok(None);
+    };
+
+    if meta_original.status.is_err() {
+        log::debug!("skipping failed transaction {signature}");
+        return Ok(None);
+    }
+
+    let Ok(meta) = transaction_metadata_from_original_meta(meta_original) else {
+        log::warn!("failed to convert transaction metadata for {signature}");
+        return Ok(None);
+    };
+
+    Ok(Some(Update::Transaction(Box::new(TransactionUpdate {
+        signature,
+        transaction: decoded,
+        meta,
+        is_vote: false,
+        slot: tx.slot,
+        index: None,
+        block_time: tx.block_time,
+        block_hash: None,
+        bank_id: None,
+    }))))
 }
 
 async fn cancel_aware_sleep(token: &CancellationToken, dur: Duration) -> bool {
