@@ -26,6 +26,10 @@ pub async fn main() -> CarbonResult<()> {
         .ok()
         .map(|value| value.parse().expect("END_SLOT is not a valid slot"))
         .unwrap_or(415_500_999);
+    assert!(
+        start_slot <= end_slot,
+        "START_SLOT must not be after END_SLOT"
+    );
     let worker_count = env::var("WORKER_COUNT")
         .ok()
         .map(|value| value.parse().expect("WORKER_COUNT is not a valid number"))
