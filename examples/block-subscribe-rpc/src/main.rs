@@ -68,8 +68,19 @@ impl Processor<InstructionProcessorInputType<'_, RaydiumClmmInstruction>>
             RaydiumClmmInstruction::SwapV2 { data, .. } => {
                 log::info!("swap_v2 slot={slot} sig={signature} data={data:?}");
             }
+            RaydiumClmmInstruction::SwapRouterBaseIn { data, .. } => {
+                log::info!("swap_router_base_in slot={slot} sig={signature} data={data:?}");
+            }
             RaydiumClmmInstruction::OpenPosition { data, .. } => {
                 log::info!("open_position slot={slot} sig={signature} data={data:?}");
+            }
+            RaydiumClmmInstruction::OpenPositionV2 { data, .. } => {
+                log::info!("open_position_v2 slot={slot} sig={signature} data={data:?}");
+            }
+            RaydiumClmmInstruction::OpenPositionWithToken22Nft { data, .. } => {
+                log::info!(
+                    "open_position_with_token22_nft slot={slot} sig={signature} data={data:?}"
+                );
             }
             other => {
                 log::debug!("other slot={slot} sig={signature} variant={other:?}");
