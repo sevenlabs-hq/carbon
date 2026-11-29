@@ -46,11 +46,20 @@ impl Processor<InstructionProcessorInputType<'_, MeteoraDlmmInstruction>>
             MeteoraDlmmInstruction::Swap { data, .. } => {
                 log::info!("swap slot={slot} sig={signature} data={data:?}");
             }
+            MeteoraDlmmInstruction::Swap2 { data, .. } => {
+                log::info!("swap2 slot={slot} sig={signature} data={data:?}");
+            }
             MeteoraDlmmInstruction::AddLiquidity { data, .. } => {
                 log::info!("add_liquidity slot={slot} sig={signature} data={data:?}");
             }
+            MeteoraDlmmInstruction::AddLiquidityByStrategy2 { data, .. } => {
+                log::info!("add_liquidity_by_strategy2 slot={slot} sig={signature} data={data:?}");
+            }
             MeteoraDlmmInstruction::RemoveLiquidity { data, .. } => {
                 log::info!("remove_liquidity slot={slot} sig={signature} data={data:?}");
+            }
+            MeteoraDlmmInstruction::RemoveLiquidityByRange2 { data, .. } => {
+                log::info!("remove_liquidity_by_range2 slot={slot} sig={signature} data={data:?}");
             }
             other => {
                 log::debug!("other slot={slot} sig={signature} variant={other:?}");

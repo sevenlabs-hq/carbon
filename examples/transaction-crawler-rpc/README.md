@@ -46,7 +46,7 @@ RUST_LOG=info
 - `RPC_URL`: Solana RPC HTTP endpoint that supports `getSignaturesForAddress` and `getTransaction`. Required for the RPC variant. Public mainnet works but rate-limits hard against active programs — use a dedicated provider.
 - `UNTIL_SIGNATURE`: oldest signature to walk back to, itself excluded. Optional; without it the RPC variant walks back to the program's first transaction. Either way it then follows new transactions until ctrl-C. An invalid value stops the example with a message.
 - `HELIUS_RPC_URL`: Helius RPC URL with API key embedded. Required for the GTFA variant.
-- `RUST_LOG`: log level. `info` shows decoded Meteora DLMM instructions.
+- `RUST_LOG`: log level. `info` shows decoded swaps and liquidity changes; `debug` shows every Meteora DLMM instruction.
 
 ### Step 3: Build the Project
 
