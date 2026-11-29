@@ -11,6 +11,7 @@ use {
     carbon_log_metrics::LogMetrics,
     carbon_token_2022_decoder::{instructions::Token2022Instruction, Token2022Decoder},
     std::{collections::HashSet, env, sync::Arc},
+    tokio_util::sync::CancellationToken,
 };
 
 #[tokio::main]
@@ -60,17 +61,21 @@ pub async fn main() -> CarbonResult<()> {
         worker_count,
         Some(stats_interval_slots),
     );
+    let cancellation_token = CancellationToken::new();
 
     Pipeline::builder()
         .datasource(datasource)
         .metrics(Arc::new(LogMetrics::new()))
         .instruction(Token2022Decoder, Token2022InstructionProcessor)
         .shutdown_strategy(carbon_core::pipeline::ShutdownStrategy::ProcessPending)
+        .datasource_cancellation_token(cancellation_token.clone())
         .build()?
         .run()
         .await?;
 
-    log::info!("backfill complete");
+    if !cancellation_token.is_cancelled() {
+        log::info!("backfill complete");
+    }
     Ok(())
 }
 
