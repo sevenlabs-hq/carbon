@@ -2,9 +2,11 @@
 //!
 //! # Components
 //!
-//! - [`processors`] — `Processor` impls (`PostgresAccountProcessor`,
-//!   `PostgresJsonAccountProcessor`, and instruction analogues) that upsert
-//!   into `accounts` / `instructions` tables.
+//! - [`processors`] — `Processor` impls. The JSON ones
+//!   (`PostgresJsonAccountProcessor` and its instruction analogue) upsert into
+//!   the generic `accounts` / `instructions` tables, and the typed ones
+//!   (`PostgresAccountProcessor`, `PostgresInstructionProcessor`) through the
+//!   wrapper's `Upsert`.
 //! - [`rows`] — `AccountRow<T>` / `InstructionRow<T>` with `Insert`, `Upsert`,
 //!   `Delete`, `Lookup` impls.
 //! - [`operations`] — CRUD trait family used by the row types.

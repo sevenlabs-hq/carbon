@@ -115,7 +115,9 @@ type SeenAccountsMap = HashMap<(Signature, Pubkey), Instant>;
 /// Drops duplicate instructions/accounts within a TTL window.
 ///
 /// Keys instructions by `(signature, absolute_path)` and accounts by
-/// `(signature, pubkey)`. Periodically purges expired entries to bound memory.
+/// `(signature, pubkey)`, so an account update without a transaction
+/// signature always passes. Periodically purges expired entries to bound
+/// memory.
 ///
 /// Deliberately not keyed by `bank_id`: it is node-local, so two providers
 /// report unrelated values and every cross-provider duplicate would pass

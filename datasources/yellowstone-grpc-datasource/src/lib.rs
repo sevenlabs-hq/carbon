@@ -239,6 +239,7 @@ impl YellowstoneGrpcClientConfig {
         builder = builder.connect_timeout(self.connect_timeout.unwrap_or(Duration::from_secs(15)));
 
         builder = builder.timeout(self.timeout.unwrap_or(Duration::from_secs(15)));
+        builder = builder.http2_keep_alive_interval(Duration::from_secs(10));
         let tls = self
             .tls_config
             .clone()
@@ -401,7 +402,9 @@ impl Datasource for YellowstoneGrpcGeyserClient {
 
                                     match message {
                                         Ok(msg) => {
-                                            reconnect_delay = Duration::from_millis(RECONNECT_INITIAL_DELAY_MS);
+                                            if !matches!(msg.update_oneof, Some(UpdateOneof::Ping(_) | UpdateOneof::Pong(_))) {
+                                                reconnect_delay = Duration::from_millis(RECONNECT_INITIAL_DELAY_MS);
+                                            }
                                             if first_message_after_reconnect {
                                                 let current_slot = match &msg.update_oneof {
                                                     Some(UpdateOneof::Account(ref update)) => Some(update.slot),
@@ -540,7 +543,6 @@ impl Datasource for YellowstoneGrpcGeyserClient {
                                                         Ok(()) => (),
                                                         Err(error) => {
                                                             log::error!("Failed to send ping error: {error:?}");
-                                                            break;
                                                         },
                                                     }
                                             }
