@@ -43,7 +43,7 @@ cd carbon/examples/versioned-decoders
 
 ### Step 2: Set Environment Variables
 
-No environment variables are required. Optionally:
+Create a `.env` file in the root of the example. The example reads only `RUST_LOG` and logs everything at `info`, so without it nothing is printed:
 
 ```env
 RUST_LOG=info

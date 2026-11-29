@@ -4,9 +4,16 @@ This example demonstrates how to backfill historical Token-2022 activity over a 
 
 ## Setup Instructions
 
-### Step 1: Set Environment Variables
+### Step 1: Clone the Repository
 
-No environment variables are required — the default constructor uses the Solana Foundation's public Old Faithful endpoint. Override the backfill window and fetch concurrency with:
+```sh
+git clone git@github.com:sevenlabs-hq/carbon.git
+cd carbon/examples/jetstreamer
+```
+
+### Step 2: Set Environment Variables
+
+Create a `.env` file in the root of the example and set `RUST_LOG=info`: the example logs everything at `info`, so without it nothing is printed. The default constructor uses the Solana Foundation's public Old Faithful endpoint, and the other variables override the backfill window and fetch concurrency:
 
 ```env
 START_SLOT=415500000
@@ -24,7 +31,7 @@ RUST_LOG=info
 
 The transaction filter is configured in [`src/main.rs`](src/main.rs). It runs after the download, so it doesn't make the download smaller: the default window of 1,000 slots is about 1.6 GB of archive data, and a full epoch (432,000 slots) is about 700 GB.
 
-### Step 2: Build the Project
+### Step 3: Build the Project
 
 To compile the project, run the following command:
 
@@ -32,7 +39,7 @@ To compile the project, run the following command:
 cargo build --release
 ```
 
-### Step 3: Run the Pipeline
+### Step 4: Run the Pipeline
 
 After building, run the pipeline using:
 
