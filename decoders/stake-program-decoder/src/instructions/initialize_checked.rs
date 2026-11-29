@@ -8,6 +8,7 @@ pub struct InitializeChecked {}
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct InitializeCheckedInstructionAccounts {
     pub stake: solana_pubkey::Pubkey,
+    pub rent_sysvar: Option<solana_pubkey::Pubkey>,
     pub stake_authority: solana_pubkey::Pubkey,
     pub withdraw_authority: solana_pubkey::Pubkey,
     pub remaining: Vec<solana_instruction::AccountMeta>,
@@ -40,6 +41,18 @@ impl ArrangeAccounts for InitializeChecked {
         let mut iter = accounts.iter();
 
         let stake = next_account(&mut iter)?;
+        let rent_sysvar = if iter.as_slice().first().is_some_and(|meta| {
+            meta.pubkey
+                == const {
+                    solana_pubkey::Pubkey::from_str_const(
+                        "SysvarRent111111111111111111111111111111111",
+                    )
+                }
+        }) {
+            next_account(&mut iter)
+        } else {
+            None
+        };
         let stake_authority = next_account(&mut iter)?;
         let withdraw_authority = next_account(&mut iter)?;
 
@@ -47,6 +60,7 @@ impl ArrangeAccounts for InitializeChecked {
 
         Some(InitializeCheckedInstructionAccounts {
             stake,
+            rent_sysvar,
             stake_authority,
             withdraw_authority,
             remaining: remaining.to_vec(),

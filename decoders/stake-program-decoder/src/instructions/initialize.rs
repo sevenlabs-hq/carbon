@@ -14,6 +14,7 @@ pub struct Initialize {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct InitializeInstructionAccounts {
     pub stake: solana_pubkey::Pubkey,
+    pub rent_sysvar: Option<solana_pubkey::Pubkey>,
     pub remaining: Vec<solana_instruction::AccountMeta>,
 }
 
@@ -44,11 +45,24 @@ impl ArrangeAccounts for Initialize {
         let mut iter = accounts.iter();
 
         let stake = next_account(&mut iter)?;
+        let rent_sysvar = if iter.as_slice().first().is_some_and(|meta| {
+            meta.pubkey
+                == const {
+                    solana_pubkey::Pubkey::from_str_const(
+                        "SysvarRent111111111111111111111111111111111",
+                    )
+                }
+        }) {
+            next_account(&mut iter)
+        } else {
+            None
+        };
 
         let remaining = iter.as_slice();
 
         Some(InitializeInstructionAccounts {
             stake,
+            rent_sysvar,
             remaining: remaining.to_vec(),
         })
     }

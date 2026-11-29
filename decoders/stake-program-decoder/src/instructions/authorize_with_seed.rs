@@ -21,6 +21,7 @@ pub struct AuthorizeWithSeed {
 pub struct AuthorizeWithSeedInstructionAccounts {
     pub stake: solana_pubkey::Pubkey,
     pub base: solana_pubkey::Pubkey,
+    pub clock_sysvar: Option<solana_pubkey::Pubkey>,
     pub lockup_authority: Option<solana_pubkey::Pubkey>,
     pub remaining: Vec<solana_instruction::AccountMeta>,
 }
@@ -53,6 +54,18 @@ impl ArrangeAccounts for AuthorizeWithSeed {
 
         let stake = next_account(&mut iter)?;
         let base = next_account(&mut iter)?;
+        let clock_sysvar = if iter.as_slice().first().is_some_and(|meta| {
+            meta.pubkey
+                == const {
+                    solana_pubkey::Pubkey::from_str_const(
+                        "SysvarC1ock11111111111111111111111111111111",
+                    )
+                }
+        }) {
+            next_account(&mut iter)
+        } else {
+            None
+        };
         let lockup_authority = next_account(&mut iter);
 
         let remaining = iter.as_slice();
@@ -60,6 +73,7 @@ impl ArrangeAccounts for AuthorizeWithSeed {
         Some(AuthorizeWithSeedInstructionAccounts {
             stake,
             base,
+            clock_sysvar,
             lockup_authority,
             remaining: remaining.to_vec(),
         })

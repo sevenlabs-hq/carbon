@@ -3,7 +3,7 @@
 /// only be applied to mint accounts, and account extensions must only be
 /// applied to token holding accounts.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[derive(Debug, Clone, borsh::BorshSerialize, borsh::BorshDeserialize, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ExtensionType {
     Uninitialized,
     TransferFeeConfig,
@@ -34,4 +34,141 @@ pub enum ExtensionType {
     PausableConfig,
     PausableAccount,
     PermissionedBurn,
+}
+
+// The tag is a u16, wider than the one byte borsh's derive reads.
+impl borsh::BorshDeserialize for ExtensionType {
+    fn deserialize_reader<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
+        let tag: u16 = borsh::BorshDeserialize::deserialize_reader(reader)?;
+        match tag {
+            0 => Ok(Self::Uninitialized),
+            1 => Ok(Self::TransferFeeConfig),
+            2 => Ok(Self::TransferFeeAmount),
+            3 => Ok(Self::MintCloseAuthority),
+            4 => Ok(Self::ConfidentialTransferMint),
+            5 => Ok(Self::ConfidentialTransferAccount),
+            6 => Ok(Self::DefaultAccountState),
+            7 => Ok(Self::ImmutableOwner),
+            8 => Ok(Self::MemoTransfer),
+            9 => Ok(Self::NonTransferable),
+            10 => Ok(Self::InterestBearingConfig),
+            11 => Ok(Self::CpiGuard),
+            12 => Ok(Self::PermanentDelegate),
+            13 => Ok(Self::NonTransferableAccount),
+            14 => Ok(Self::TransferHook),
+            15 => Ok(Self::TransferHookAccount),
+            16 => Ok(Self::ConfidentialTransferFee),
+            17 => Ok(Self::ConfidentialTransferFeeAmount),
+            18 => Ok(Self::MetadataPointer),
+            19 => Ok(Self::TokenMetadata),
+            20 => Ok(Self::GroupPointer),
+            21 => Ok(Self::TokenGroup),
+            22 => Ok(Self::GroupMemberPointer),
+            23 => Ok(Self::TokenGroupMember),
+            24 => Ok(Self::ConfidentialMintBurn),
+            25 => Ok(Self::ScaledUiAmountConfig),
+            26 => Ok(Self::PausableConfig),
+            27 => Ok(Self::PausableAccount),
+            28 => Ok(Self::PermissionedBurn),
+            _ => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "unknown enum tag",
+            )),
+        }
+    }
+}
+
+impl borsh::BorshSerialize for ExtensionType {
+    fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
+        match self {
+            Self::Uninitialized => {
+                borsh::BorshSerialize::serialize(&0u16, writer)?;
+            }
+            Self::TransferFeeConfig => {
+                borsh::BorshSerialize::serialize(&1u16, writer)?;
+            }
+            Self::TransferFeeAmount => {
+                borsh::BorshSerialize::serialize(&2u16, writer)?;
+            }
+            Self::MintCloseAuthority => {
+                borsh::BorshSerialize::serialize(&3u16, writer)?;
+            }
+            Self::ConfidentialTransferMint => {
+                borsh::BorshSerialize::serialize(&4u16, writer)?;
+            }
+            Self::ConfidentialTransferAccount => {
+                borsh::BorshSerialize::serialize(&5u16, writer)?;
+            }
+            Self::DefaultAccountState => {
+                borsh::BorshSerialize::serialize(&6u16, writer)?;
+            }
+            Self::ImmutableOwner => {
+                borsh::BorshSerialize::serialize(&7u16, writer)?;
+            }
+            Self::MemoTransfer => {
+                borsh::BorshSerialize::serialize(&8u16, writer)?;
+            }
+            Self::NonTransferable => {
+                borsh::BorshSerialize::serialize(&9u16, writer)?;
+            }
+            Self::InterestBearingConfig => {
+                borsh::BorshSerialize::serialize(&10u16, writer)?;
+            }
+            Self::CpiGuard => {
+                borsh::BorshSerialize::serialize(&11u16, writer)?;
+            }
+            Self::PermanentDelegate => {
+                borsh::BorshSerialize::serialize(&12u16, writer)?;
+            }
+            Self::NonTransferableAccount => {
+                borsh::BorshSerialize::serialize(&13u16, writer)?;
+            }
+            Self::TransferHook => {
+                borsh::BorshSerialize::serialize(&14u16, writer)?;
+            }
+            Self::TransferHookAccount => {
+                borsh::BorshSerialize::serialize(&15u16, writer)?;
+            }
+            Self::ConfidentialTransferFee => {
+                borsh::BorshSerialize::serialize(&16u16, writer)?;
+            }
+            Self::ConfidentialTransferFeeAmount => {
+                borsh::BorshSerialize::serialize(&17u16, writer)?;
+            }
+            Self::MetadataPointer => {
+                borsh::BorshSerialize::serialize(&18u16, writer)?;
+            }
+            Self::TokenMetadata => {
+                borsh::BorshSerialize::serialize(&19u16, writer)?;
+            }
+            Self::GroupPointer => {
+                borsh::BorshSerialize::serialize(&20u16, writer)?;
+            }
+            Self::TokenGroup => {
+                borsh::BorshSerialize::serialize(&21u16, writer)?;
+            }
+            Self::GroupMemberPointer => {
+                borsh::BorshSerialize::serialize(&22u16, writer)?;
+            }
+            Self::TokenGroupMember => {
+                borsh::BorshSerialize::serialize(&23u16, writer)?;
+            }
+            Self::ConfidentialMintBurn => {
+                borsh::BorshSerialize::serialize(&24u16, writer)?;
+            }
+            Self::ScaledUiAmountConfig => {
+                borsh::BorshSerialize::serialize(&25u16, writer)?;
+            }
+            Self::PausableConfig => {
+                borsh::BorshSerialize::serialize(&26u16, writer)?;
+            }
+            Self::PausableAccount => {
+                borsh::BorshSerialize::serialize(&27u16, writer)?;
+            }
+            Self::PermissionedBurn => {
+                borsh::BorshSerialize::serialize(&28u16, writer)?;
+            }
+        }
+        Ok(())
+    }
 }
