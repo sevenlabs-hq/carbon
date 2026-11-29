@@ -202,6 +202,10 @@ impl Pipeline {
             let exporter = Arc::clone(exporter);
             MetricsExporter::initialize(exporter)?;
         }
+        let mut exporters_guard = ExportersGuard {
+            exporters: self.exporters.clone(),
+            armed: true,
+        };
         let (update_sender, mut update_receiver) =
             tokio::sync::mpsc::channel::<(Update, DatasourceId)>(self.channel_buffer_size);
 
@@ -246,6 +250,7 @@ impl Pipeline {
                 _ = datasource_cancellation_token.cancelled(), if !draining => {
                     if self.shutdown_strategy == ShutdownStrategy::Immediate {
                         log::info!("shutting down the pipeline immediately.");
+                        exporters_guard.armed = false;
                         self.export_metrics()?;
                         self.shutdown_exporters()?;
                         break;
@@ -292,6 +297,7 @@ impl Pipeline {
                         }
                         None => {
                             log::info!("update_receiver closed, shutting down.");
+                            exporters_guard.armed = false;
                             self.export_metrics()?;
                             self.shutdown_exporters()?;
                             break;
@@ -511,6 +517,32 @@ impl Pipeline {
         for nested_instruction in nested_instructions.iter() {
             flat.push(nested_instruction);
             Self::flatten_nested_instructions(&nested_instruction.inner_instructions, flat);
+        }
+    }
+}
+
+/// Drop guard that gives the exporters their final export and shutdown
+/// when `run()` is dropped or a processor panics.
+struct ExportersGuard {
+    exporters: Vec<Arc<dyn MetricsExporter>>,
+    armed: bool,
+}
+
+impl Drop for ExportersGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let snapshot = MetricsRegistry::global().snapshot();
+        for exporter in &self.exporters {
+            if let Err(error) = exporter.export(&snapshot) {
+                log::error!("error exporting metrics: {error:?}");
+            }
+        }
+        for exporter in &self.exporters {
+            if let Err(error) = exporter.shutdown() {
+                log::error!("error shutting down metrics exporter: {error:?}");
+            }
         }
     }
 }
