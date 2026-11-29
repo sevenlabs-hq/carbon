@@ -6,7 +6,7 @@ This example demonstrates a one-shot account-state snapshot via RPC `getProgramA
 
 This crate ships two interchangeable variants in [`src/variants.rs`](src/variants.rs):
 
-- `variants::rpc(...)` — plain `getProgramAccounts` against any RPC, filtered to accounts of a bank's size (1,864 bytes). Default in `main.rs`.
+- `variants::rpc(...)` — plain `getProgramAccounts` against any RPC, filtered to accounts that start with the Bank discriminator. Default in `main.rs`.
 - `variants::helius_gpa_v2(...)` — Helius's enhanced gPA endpoint. Paginated, so it loads every Marginfi account; adds `changed_since_slot` for incremental syncs.
 
 Swap by editing the line in `main.rs`:
