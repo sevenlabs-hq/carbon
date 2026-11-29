@@ -78,7 +78,7 @@ static UPDATES_FAILED: Counter = Counter::new(
 
 static UPDATES_QUEUED: Gauge = Gauge::new(
     "carbon_updates_queued",
-    "Current number of updates waiting in queue",
+    "Updates waiting in queue after the last processed update",
 );
 
 static ACCOUNT_UPDATES_PROCESSED: Counter = Counter::new(
@@ -202,6 +202,10 @@ impl Pipeline {
             let exporter = Arc::clone(exporter);
             MetricsExporter::initialize(exporter)?;
         }
+        let mut exporters_guard = ExportersGuard {
+            exporters: self.exporters.clone(),
+            armed: true,
+        };
         let (update_sender, mut update_receiver) =
             tokio::sync::mpsc::channel::<(Update, DatasourceId)>(self.channel_buffer_size);
 
@@ -246,6 +250,7 @@ impl Pipeline {
                 _ = datasource_cancellation_token.cancelled(), if !draining => {
                     if self.shutdown_strategy == ShutdownStrategy::Immediate {
                         log::info!("shutting down the pipeline immediately.");
+                        exporters_guard.armed = false;
                         self.export_metrics()?;
                         self.shutdown_exporters()?;
                         break;
@@ -292,6 +297,7 @@ impl Pipeline {
                         }
                         None => {
                             log::info!("update_receiver closed, shutting down.");
+                            exporters_guard.armed = false;
                             self.export_metrics()?;
                             self.shutdown_exporters()?;
                             break;
@@ -302,6 +308,10 @@ impl Pipeline {
         }
 
         let datasources_ended = update_receiver.is_closed();
+        if datasources_ended {
+            tokio::task::yield_now().await;
+        }
+        datasource_cancellation_token.cancel();
         let mut first_error = None;
         for task in datasource_tasks {
             if !datasources_ended && !task.is_finished() {
@@ -507,6 +517,32 @@ impl Pipeline {
         for nested_instruction in nested_instructions.iter() {
             flat.push(nested_instruction);
             Self::flatten_nested_instructions(&nested_instruction.inner_instructions, flat);
+        }
+    }
+}
+
+/// Drop guard that gives the exporters their final export and shutdown
+/// when `run()` is dropped or a processor panics.
+struct ExportersGuard {
+    exporters: Vec<Arc<dyn MetricsExporter>>,
+    armed: bool,
+}
+
+impl Drop for ExportersGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let snapshot = MetricsRegistry::global().snapshot();
+        for exporter in &self.exporters {
+            if let Err(error) = exporter.export(&snapshot) {
+                log::error!("error exporting metrics: {error:?}");
+            }
+        }
+        for exporter in &self.exporters {
+            if let Err(error) = exporter.shutdown() {
+                log::error!("error shutting down metrics exporter: {error:?}");
+            }
         }
     }
 }
@@ -747,6 +783,15 @@ impl PipelineBuilder {
     }
 
     pub fn build(self) -> CarbonResult<Pipeline> {
+        if self.channel_buffer_size == 0
+            || self.channel_buffer_size > tokio::sync::Semaphore::MAX_PERMITS
+        {
+            return Err(Error::Custom(format!(
+                "channel_buffer_size must be between 1 and {}",
+                tokio::sync::Semaphore::MAX_PERMITS
+            )));
+        }
+
         register_pipeline_metrics();
         #[cfg(feature = "postgres")]
         crate::postgres::processors::register_postgres_metrics();
