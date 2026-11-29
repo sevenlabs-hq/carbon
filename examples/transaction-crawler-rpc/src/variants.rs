@@ -27,7 +27,7 @@ pub fn rpc(program: Pubkey) -> RpcTransactionCrawler {
 
     let until_signature = env::var("UNTIL_SIGNATURE")
         .ok()
-        .and_then(|s| Signature::from_str(&s).ok());
+        .map(|s| Signature::from_str(&s).expect("UNTIL_SIGNATURE is not a valid signature"));
 
     let filters = Filters::new(None, None, until_signature);
 

@@ -20,19 +20,23 @@ pub async fn main() -> CarbonResult<()> {
 
     let start_slot = env::var("START_SLOT")
         .ok()
-        .and_then(|value| value.parse().ok())
+        .map(|value| value.parse().expect("START_SLOT is not a valid slot"))
         .unwrap_or(415_500_000);
     let end_slot = env::var("END_SLOT")
         .ok()
-        .and_then(|value| value.parse().ok())
+        .map(|value| value.parse().expect("END_SLOT is not a valid slot"))
         .unwrap_or(415_500_999);
     let worker_count = env::var("WORKER_COUNT")
         .ok()
-        .and_then(|value| value.parse().ok())
+        .map(|value| value.parse().expect("WORKER_COUNT is not a valid number"))
         .unwrap_or(4);
     let stats_interval_slots = env::var("STATS_INTERVAL_SLOTS")
         .ok()
-        .and_then(|value| value.parse().ok())
+        .map(|value| {
+            value
+                .parse()
+                .expect("STATS_INTERVAL_SLOTS is not a valid number")
+        })
         .unwrap_or(100);
 
     let datasource = JetstreamerDatasource::new_with_old_faithful_mainnet(

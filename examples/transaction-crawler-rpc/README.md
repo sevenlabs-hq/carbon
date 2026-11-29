@@ -34,8 +34,8 @@ Create a `.env` file in the root of the example. Set the variables for whichever
 ```env
 # RPC variant (default)
 RPC_URL=https://api.mainnet-beta.solana.com
-# Optional: stop the backfill once this signature is reached.
-# UNTIL_SIGNATURE=4xK9j8Cxi...c9Pq
+# Optional: signature to walk back to.
+# UNTIL_SIGNATURE=<transaction signature>
 
 # Helius GTFA variant
 # HELIUS_RPC_URL=https://mainnet.helius-rpc.com/?api-key=YOUR_KEY
@@ -44,7 +44,7 @@ RUST_LOG=info
 ```
 
 - `RPC_URL`: Solana RPC HTTP endpoint that supports `getSignaturesForAddress` and `getTransaction`. Required for the RPC variant. Public mainnet works but rate-limits hard against active programs — use a dedicated provider.
-- `UNTIL_SIGNATURE`: signature to bound the backfill at. Optional. Without it the RPC variant runs until ctrl-C.
+- `UNTIL_SIGNATURE`: oldest signature to walk back to, itself excluded. Optional; without it the RPC variant walks back to the program's first transaction. Either way it then follows new transactions until ctrl-C. An invalid value stops the example with a message.
 - `HELIUS_RPC_URL`: Helius RPC URL with API key embedded. Required for the GTFA variant.
 - `RUST_LOG`: log level. `info` shows decoded Meteora DLMM instructions.
 
@@ -64,4 +64,4 @@ After building, run the pipeline using:
 cargo run --release -p transaction-crawler-rpc-carbon-example
 ```
 
-The RPC variant walks signatures backwards in time, polling every 5 seconds for new ones. It only auto-exits if you set `UNTIL_SIGNATURE`. The GTFA variant paginates the slot window configured in `variants.rs` and exits naturally when drained.
+The RPC variant walks signatures backwards in time from the newest one, down to `UNTIL_SIGNATURE` or the program's first transaction, then polls every 5 seconds for new ones until ctrl-C; it never exits on its own. The GTFA variant paginates the slot window configured in `variants.rs` and exits naturally when drained.
