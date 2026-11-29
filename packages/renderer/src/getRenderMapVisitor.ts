@@ -42,6 +42,7 @@ import {
     type PackageMetadata,
 } from './cargoTomlGenerator';
 import { formatDocComments } from './utils/render';
+import { escapeRustKeyword } from './constants/rustKeywords';
 import { PostgresRowMapper, type FlattenedField } from './postgresRowMapper';
 import { checkRequiresBigArray } from './utils/postgresHelpers';
 import { LEGACY_ANCHOR_EVENT_CPI_DISCRIMINATOR, normalizeCodamaEvents, type RenderEvent } from './eventNodes';
@@ -115,6 +116,32 @@ function preserveToken2022ExtensionNullability(node: DefinedTypeNode): DefinedTy
                 return variant;
             }),
         },
+    };
+}
+
+// borsh's derive always reads a one-byte enum tag, so an enum declaring a wider
+// one (bincode's u32, token-2022's u16) would misread every byte after it. Such
+// enums get hand-written impls built from this layout instead.
+function wideEnumTag(node: EnumTypeNode) {
+    const format = resolveNestedTypeNode(node.size).format;
+    if (format !== 'u16' && format !== 'u32' && format !== 'u64') {
+        return undefined;
+    }
+
+    return {
+        format,
+        variants: (node.variants ?? []).map((variant, index) => {
+            const name = pascalCase(variant.name);
+            const tag = variant.discriminator ?? index;
+            if (isNode(variant, 'enumStructVariantTypeNode')) {
+                const fields = resolveNestedTypeNode(variant.struct).fields ?? [];
+                return { name, tag, fields: fields.map(field => escapeRustKeyword(snakeCase(field.name))) };
+            }
+            if (isNode(variant, 'enumTupleVariantTypeNode')) {
+                return { name, tag, arity: (resolveNestedTypeNode(variant.tuple).items ?? []).length };
+            }
+            return { name, tag };
+        }),
     };
 }
 
@@ -426,6 +453,7 @@ export function getRenderMapVisitor(options: GetRenderMapOptions = {}) {
                         needsNewtypeWrapper,
                         isOptionalBoolWrapper,
                         optionalNumberWrapper,
+                        enumTag: isNode(renderedNode.type, 'enumTypeNode') ? wideEnumTag(renderedNode.type) : undefined,
                         arraySize,
                         program: currentProgram,
                     });
