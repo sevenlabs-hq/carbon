@@ -1,6 +1,6 @@
 # Carbon Examples
 
-This directory contains standlone Carbon pipelines, each demonstrating a distinct capability of the framework: real-time streaming, historical backfill, account snapshotting, multi-version decoding, persistence with a query layer, and custom datasource implementation. Pick the example closest to your use case, copy the directory, and adapt it to your own program.
+This directory contains Carbon pipelines, each demonstrating a distinct capability of the framework: real-time streaming, historical backfill, account snapshotting, multi-version decoding, persistence with a query layer, and custom datasource implementation. Pick the example closest to your use case and adapt it to your own program. The examples build inside this repository: each `Cargo.toml` takes its edition, Rust version and dependency versions from Carbon's workspace, so a copied directory needs its own versions before it builds. For a standalone project, start from `carbon-cli scaffold` instead.
 
 ## Where to Start
 
