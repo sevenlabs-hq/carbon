@@ -1,7 +1,6 @@
 use {
     carbon_core::{
         account::{AccountDecoder, AccountProcessorInputType, DecodedAccount},
-        datasource::AccountDeletion,
         error::CarbonResult,
         pipeline::Pipeline,
         processor::Processor,
@@ -42,7 +41,6 @@ pub async fn main() -> CarbonResult<()> {
         .datasource(datasource)
         .metrics(Arc::new(LogMetrics::new()))
         .account(GenericAccountDecoder, SnapshotAccountProcessor)
-        .account_deletions(AccountDeletionProcessor)
         .shutdown_strategy(carbon_core::pipeline::ShutdownStrategy::ProcessPending)
         .datasource_cancellation_token(cancellation_token.clone())
         .build()?
@@ -99,19 +97,6 @@ impl Processor<AccountProcessorInputType<'_, Account>> for SnapshotAccountProces
             raw.lamports,
             raw.data.len(),
             raw.owner,
-        );
-        Ok(())
-    }
-}
-
-pub struct AccountDeletionProcessor;
-
-impl Processor<AccountDeletion> for AccountDeletionProcessor {
-    async fn process(&mut self, deletion: &AccountDeletion) -> CarbonResult<()> {
-        log::info!(
-            "account_deletion pubkey={} slot={}",
-            deletion.pubkey,
-            deletion.slot
         );
         Ok(())
     }
