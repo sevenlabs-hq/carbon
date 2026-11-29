@@ -80,8 +80,16 @@ macro_rules! prefix_impls {
             fn deserialize_reader<R: Read>(reader: &mut R) -> Result<Self> {
                 let mut length = [0u8; $bytes];
                 reader.read_exact(&mut length)?;
-                let mut buffer = vec![0u8; <$width>::from_le_bytes(length) as usize];
-                reader.read_exact(&mut buffer)?;
+                let length = u64::from(<$width>::from_le_bytes(length));
+
+                // The buffer grows with the bytes that arrive, not with the
+                // stated length: a forged length would otherwise allocate up
+                // to 2^64 bytes and abort the process.
+                let mut buffer = Vec::new();
+                reader.by_ref().take(length).read_to_end(&mut buffer)?;
+                if buffer.len() as u64 != length {
+                    return Err(ErrorKind::UnexpectedEof.into());
+                }
 
                 $read(buffer).map(Self)
             }
