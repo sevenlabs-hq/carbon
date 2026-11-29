@@ -252,8 +252,8 @@ impl Processor<InstructionProcessorInputType<'_, JupiterSwapInstruction>>
         let signature = input.metadata.transaction_metadata.signature;
         let slot = input.metadata.transaction_metadata.slot;
         log::info!(
-            "ix slot={slot} sig={signature} variant={:?}",
-            std::mem::discriminant(input.decoded_instruction)
+            "ix slot={slot} sig={signature} instruction={:?}",
+            input.decoded_instruction
         );
         Ok(())
     }
