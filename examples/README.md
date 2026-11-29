@@ -32,7 +32,7 @@ A few examples ship with interchangeable upstream sources, defined side-by-side 
 
 ## Running
 
-Each example is a workspace member, so you can run any of them from the repo root:
+Each example is a workspace member. Run it from its own directory, so it reads the `.env` file there:
 
 ```sh
 cd examples/<example-name>
