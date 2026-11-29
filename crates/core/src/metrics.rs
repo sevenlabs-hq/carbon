@@ -3,8 +3,8 @@
 //! # Components
 //!
 //! - [`Counter`], [`Gauge`], [`Histogram`] — atomic primitives. Cheap enough to
-//!   use on the hot path (single relaxed atomic op per `inc` / `set` /
-//!   `record`).
+//!   use on the hot path: relaxed atomics, with `Histogram::record` also adding
+//!   to the sum in a compare-exchange loop.
 //! - [`Metric`] — common name/help interface.
 //! - [`MetricsRegistry`] — process-wide singleton (`MetricsRegistry::global()`)
 //!   that owns references to every registered metric and produces

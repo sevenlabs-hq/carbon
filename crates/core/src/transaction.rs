@@ -5,7 +5,7 @@
 //! - [`TransactionMetadata`] — context shared across every instruction in one
 //!   transaction (signature, fee payer, slot, full message and meta).
 //! - [`TransactionProcessorInputType<'a, T>`] — borrowed bundle handed to
-//!   processors registered via `Pipeline::transaction(...)`.
+//!   processors registered via `PipelineBuilder::transaction(...)`.
 //! - [`TransactionPipe`] / [`TransactionPipes`] — internal pipe that parses
 //!   each instruction through an `InstructionDecoderCollection` and routes the
 //!   whole transaction to one processor.
@@ -68,7 +68,7 @@ impl TryFrom<crate::datasource::TransactionUpdate> for TransactionMetadata {
 }
 
 /// Borrowed bundle delivered to processors registered via
-/// `Pipeline::transaction(...)`: shared transaction metadata plus the
+/// `PipelineBuilder::transaction(...)`: shared transaction metadata plus the
 /// flat list of decoded instructions.
 #[derive(Debug)]
 pub struct TransactionProcessorInputType<'a, T> {

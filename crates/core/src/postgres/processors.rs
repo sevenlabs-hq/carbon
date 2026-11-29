@@ -3,8 +3,10 @@
 //! # Components
 //!
 //! - [`PostgresAccountProcessor`] / [`PostgresInstructionProcessor`] — typed
-//!   wrappers: the user supplies a `From<(T, Metadata)>` impl on their wrapper
-//!   type `W`, which then `Upsert`s. Use when you have a per-program schema.
+//!   wrappers: the user supplies `From<(T, AccountMetadata)>` or
+//!   `From<(T, InstructionMetadata, Vec<AccountMeta>)>` on their wrapper type
+//!   `W`, which then `Upsert`s into its own tables. Use when you have a
+//!   per-program schema.
 //! - [`PostgresJsonAccountProcessor`] / [`PostgresJsonInstructionProcessor`] —
 //!   schema-less wrappers that store the decoded body as JSONB. Use when
 //!   persisting many programs into one generic table.

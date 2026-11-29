@@ -5,7 +5,7 @@
 //!
 //! - [`Datasource`] — async producer that streams `(Update, DatasourceId)` into
 //!   the pipeline.
-//! - [`DatasourceId`] — identity used for routing, filtering, and metrics.
+//! - [`DatasourceId`] — identity used for routing and filtering.
 //! - [`Update`] — unified payload consumed by downstream pipeline stages.
 //! - [`UpdateType`] — declared set of update variants a datasource may emit.
 //!
@@ -64,7 +64,7 @@ pub trait Datasource: Send + Sync {
 
 /// Unique identifier for a datasource instance.
 ///
-/// Used for filtering, routing, and per-source metrics aggregation.
+/// Used for filtering and routing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DatasourceId(Arc<str>);
 
@@ -210,7 +210,8 @@ pub enum SlotStatus {
 /// Slot lifecycle transition, used to resolve competing banks.
 ///
 /// `bank_id` is `None` for `FirstShredReceived` and `Completed`, which are not
-/// bank-scoped.
+/// bank-scoped, and for `Dead` from validators before Agave 4.5, which do not
+/// say which bank died. Servers predating the field send no bank id at all.
 #[derive(Debug, Clone)]
 pub struct SlotStatusUpdate {
     pub slot: u64,

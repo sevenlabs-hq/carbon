@@ -165,10 +165,8 @@ pub fn instruction_decoder_collection(input: TokenStream) -> TokenStream {
             .ident;
         let instruction_type_ident = format_ident!("{}Type", instruction_enum_ident);
 
-        // Resolve the program id path for dispatch. Prefer explicitly provided
-        // path if available; otherwise, fall back to inferring `<crate>::PROGRAM_ID`
-        // from the first segment of the instruction type path for backward
-        // compatibility with older 3-part syntax.
+        // A 4-part entry is matched on its program id. A 3-part entry has
+        // none, so it is only tried in the linear fallback.
         let explicit_program_id_path = entry.program_id_path;
 
         instruction_variants.push(quote! {
@@ -252,8 +250,9 @@ pub fn instruction_decoder_collection(input: TokenStream) -> TokenStream {
 /// Derive a sibling `*Type` enum (variant tags only) and a
 /// `get_instruction_type(&self) -> *Type` accessor on the annotated enum.
 ///
-/// Used on per-program instruction enums so the runtime can compare/filter on
-/// variant identity without touching decoded payloads.
+/// [`instruction_decoder_collection!`] needs it on every instruction enum it
+/// lists: the collection's `get_type` calls the accessor, which tells the
+/// variants apart without their payloads.
 #[proc_macro_derive(InstructionType)]
 pub fn instruction_type_derive(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as ItemEnum);

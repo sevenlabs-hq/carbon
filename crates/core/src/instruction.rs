@@ -13,8 +13,8 @@
 //! - [`NestedInstruction`] / [`NestedInstructions`] — recursive CPI tree
 //!   rebuilt from the flat `(InstructionMetadata, Instruction)` list.
 //! - [`UnsafeNestedBuilder`] — internal builder that turns a flat list into a
-//!   nested tree without reallocating mid-build (uses raw pointers under the
-//!   hood; safety invariants documented inline).
+//!   nested tree in one pass, keeping a raw pointer to the last node of each
+//!   level (the safety invariant is documented inline).
 //! - [`MAX_INSTRUCTION_STACK_DEPTH`] — Agave's CPI depth limit (9).
 
 use {
@@ -411,8 +411,8 @@ impl IntoIterator for NestedInstructions {
 
 impl From<InstructionsWithMetadata> for NestedInstructions {
     fn from(instructions: InstructionsWithMetadata) -> Self {
-        // To avoid reallocations that result in dangling pointers.
-        // Therefore the number of "push"s must be calculated to set the capacity
+        // One slot per top-level instruction, so the top-level vector never
+        // grows. `UnsafeNestedBuilder` is sound with any capacity.
         let estimated_capacity = instructions
             .iter()
             .filter(|(meta, _)| meta.stack_height == 1)
@@ -452,11 +452,14 @@ impl UnsafeNestedBuilder {
                 inner_instructions: NestedInstructions::default(),
             };
 
-            // SAFETY:The following operation is safe.
-            // because:
-            // 1. All pointers come from pre-allocated Vec (no extension)
-            // 2. level_ptr does not guarantee any aliasing
-            // 3. Lifecycle is limited to the build() method
+            // SAFETY: `level_ptrs[k]` points to the last node pushed at stack
+            // height `k + 1`. Before a node of height `h` is pushed, the
+            // pointers for heights above `h` have been cleared, and the one for
+            // height `h`, which points into the vector being pushed to, is
+            // overwritten right after the push. The pointers for lower heights
+            // point to the ancestors themselves, which sit in vectors the push
+            // doesn't touch. So no pointer a reallocation leaves dangling is
+            // ever read, and none outlives `build`.
             unsafe {
                 if stack_height == 1 {
                     self.nested_ixs.push(new_instruction);

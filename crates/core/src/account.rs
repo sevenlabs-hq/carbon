@@ -2,8 +2,8 @@
 //!
 //! # Components
 //!
-//! - [`AccountMetadata`] — slot/pubkey/signature trio attached to every decoded
-//!   account.
+//! - [`AccountMetadata`] — slot, pubkey, transaction signature and bank id
+//!   attached to every decoded account.
 //! - [`DecodedAccount<T>`] — decoder output: typed `data` plus the account's
 //!   lamports/owner/executable/rent_epoch fields.
 //! - [`AccountDecoder`] — user-implemented trait that turns a raw
