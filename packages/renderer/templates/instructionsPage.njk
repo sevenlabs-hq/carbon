@@ -78,7 +78,17 @@ impl ArrangeAccounts for {{ instruction.name | pascalCase }} {
         let mut iter = accounts.iter();
 
 {% for account in instruction.accounts %}
+{% if account.matchAddress %}
+        let {{ macros.escapeRustKeyword(account.name | snakeCase) }} = if iter.as_slice().first().is_some_and(|meta| {
+            meta.pubkey == const { solana_pubkey::Pubkey::from_str_const("{{ account.matchAddress }}") }
+        }) {
+            next_account(&mut iter)
+        } else {
+            None
+        };
+{% else %}
         let {{ macros.escapeRustKeyword(account.name | snakeCase) }} = next_account(&mut iter){% if not account.isOptional %}?{% endif %};
+{% endif %}
 {% endfor %}
 
         let remaining = iter.as_slice();
