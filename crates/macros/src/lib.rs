@@ -1,7 +1,7 @@
 //! Declarative helper macros for decoder authors.
 //!
-//! `no_std`-compatible — usable inside generated decoder crates without pulling
-//! in `std`.
+//! [`try_decode_instructions!`] expands to code that names `carbon_core`, so
+//! the calling crate needs carbon-core as a dependency.
 //!
 //! # Components
 //!

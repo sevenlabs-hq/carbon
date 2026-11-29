@@ -6,8 +6,6 @@
 //! - [`extract_instructions_with_metadata`] — flattens the top-level
 //!   instructions and inner-instructions of a `TransactionUpdate` into a single
 //!   ordered list paired with `InstructionMetadata`.
-//! - [`extract_account_metas`] — builds the typed `AccountMeta` list for one
-//!   compiled instruction from the surrounding `VersionedMessage`.
 //! - [`transaction_metadata_from_original_meta`] — converts the string-typed
 //!   `UiTransactionStatusMeta` (RPC representation) into the binary
 //!   `TransactionStatusMeta` that the pipeline expects.
@@ -272,29 +270,6 @@ where
     })
 }
 
-pub fn extract_account_metas(
-    compiled_instruction: &CompiledInstruction,
-    message: &VersionedMessage,
-) -> CarbonResult<Vec<AccountMeta>> {
-    let mut accounts = Vec::<AccountMeta>::with_capacity(compiled_instruction.accounts.len());
-
-    for account_index in compiled_instruction.accounts.iter() {
-        accounts.push(AccountMeta {
-            pubkey: *message
-                .static_account_keys()
-                .get(*account_index as usize)
-                .ok_or(Error::MissingAccountInTransaction)?,
-            is_signer: message.is_signer(*account_index as usize),
-            is_writable: message.is_maybe_writable_with_reserved_addresses(
-                *account_index as usize,
-                None::<&HashSet<Pubkey>>,
-            ),
-        });
-    }
-
-    Ok(accounts)
-}
-
 pub fn transaction_metadata_from_original_meta(
     meta_original: UiTransactionStatusMeta,
 ) -> CarbonResult<TransactionStatusMeta> {
@@ -308,41 +283,39 @@ pub fn transaction_metadata_from_original_meta(
                 .inner_instructions
                 .unwrap_or_else(std::vec::Vec::new)
                 .iter()
-                .map(|inner_instruction_group| InnerInstructions {
-                    index: inner_instruction_group.index,
-                    instructions: inner_instruction_group
-                        .instructions
-                        .iter()
-                        .map(|ui_instruction| match ui_instruction {
-                            UiInstruction::Compiled(compiled_ui_instruction) => {
-                                let decoded_data =
-                                    bs58::decode(compiled_ui_instruction.data.clone())
-                                        .into_vec()
-                                        .unwrap_or_else(|_| vec![]);
-                                InnerInstruction {
-                                    instruction: CompiledInstruction {
-                                        program_id_index: compiled_ui_instruction.program_id_index,
-                                        accounts: compiled_ui_instruction.accounts.clone(),
-                                        data: decoded_data,
-                                    },
-                                    stack_height: compiled_ui_instruction.stack_height,
+                .map(|inner_instruction_group| {
+                    Ok(InnerInstructions {
+                        index: inner_instruction_group.index,
+                        instructions: inner_instruction_group
+                            .instructions
+                            .iter()
+                            .map(|ui_instruction| {
+                                match ui_instruction {
+                                    UiInstruction::Compiled(compiled_ui_instruction) => {
+                                        let decoded_data =
+                                            bs58::decode(compiled_ui_instruction.data.clone())
+                                                .into_vec()
+                                                .unwrap_or_else(|_| vec![]);
+                                        Ok(InnerInstruction {
+                                            instruction: CompiledInstruction {
+                                                program_id_index: compiled_ui_instruction
+                                                    .program_id_index,
+                                                accounts: compiled_ui_instruction.accounts.clone(),
+                                                data: decoded_data,
+                                            },
+                                            stack_height: compiled_ui_instruction.stack_height,
+                                        })
+                                    }
+                                    _ => Err(Error::Custom(
+                                        "inner instructions are parsed; request base64 or json encoding"
+                                            .into(),
+                                    )),
                                 }
-                            }
-                            _ => {
-                                log::error!("Unsupported instruction type encountered");
-                                InnerInstruction {
-                                    instruction: CompiledInstruction {
-                                        program_id_index: 0,
-                                        accounts: vec![],
-                                        data: vec![],
-                                    },
-                                    stack_height: Some(0),
-                                }
-                            }
-                        })
-                        .collect::<Vec<InnerInstruction>>(),
+                            })
+                            .collect::<CarbonResult<Vec<InnerInstruction>>>()?,
+                    })
                 })
-                .collect::<Vec<InnerInstructions>>(),
+                .collect::<CarbonResult<Vec<InnerInstructions>>>()?,
         ),
         log_messages: Some(
             meta_original
@@ -917,7 +890,7 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_instructions_skips_parsed_inner_instructions() {
+    fn test_transaction_metadata_from_original_meta_rejects_parsed_inner_instructions() {
         let meta: UiTransactionStatusMeta = serde_json::from_value(serde_json::json!({
             "err": null,
             "status": { "Ok": null },
@@ -935,11 +908,11 @@ mod tests {
             }]
         }))
         .expect("deserialize meta");
-        let mut update = update_without_stack_heights(&[Pubkey::new_unique()], &[0], &[], None);
-        update.meta = transaction_metadata_from_original_meta(meta)
-            .expect("transaction metadata from original meta");
 
-        assert_eq!(extracted_paths(&update), vec![vec![0]]);
+        assert!(matches!(
+            transaction_metadata_from_original_meta(meta),
+            Err(Error::Custom(message)) if message.contains("inner instructions are parsed")
+        ));
     }
 
     #[test]
@@ -1133,38 +1106,6 @@ mod tests {
                     is_signer: true,
                     is_writable: false,
                 },
-            ]
-        );
-    }
-
-    #[test]
-    fn test_extract_account_metas_keeps_writable_accounts_writable() {
-        let payer = Pubkey::new_unique();
-        let account = Pubkey::new_unique();
-        let instruction = CompiledInstruction {
-            program_id_index: 2,
-            accounts: vec![0, 1],
-            data: vec![],
-        };
-        let message = VersionedMessage::Legacy(Message {
-            header: MessageHeader {
-                num_required_signatures: 1,
-                num_readonly_signed_accounts: 0,
-                num_readonly_unsigned_accounts: 1,
-            },
-            account_keys: vec![payer, account, Pubkey::new_unique()],
-            recent_blockhash: Hash::default(),
-            instructions: vec![instruction.clone()],
-        });
-
-        let account_metas =
-            extract_account_metas(&instruction, &message).expect("extract account metas");
-
-        assert_eq!(
-            account_metas,
-            vec![
-                AccountMeta::new(payer, true),
-                AccountMeta::new(account, false)
             ]
         );
     }

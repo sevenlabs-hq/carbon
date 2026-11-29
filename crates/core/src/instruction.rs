@@ -13,10 +13,9 @@
 //! - [`NestedInstruction`] / [`NestedInstructions`] — recursive CPI tree
 //!   rebuilt from the flat `(InstructionMetadata, Instruction)` list.
 //! - [`UnsafeNestedBuilder`] — internal builder that turns a flat list into a
-//!   nested tree without reallocating mid-build (uses raw pointers under the
-//!   hood; safety invariants documented inline).
-//! - [`MAX_INSTRUCTION_STACK_DEPTH`] — Solana's per-transaction CPI depth
-//!   ceiling (5).
+//!   nested tree in one pass, keeping a raw pointer to the last node of each
+//!   level (the safety invariant is documented inline).
+//! - [`MAX_INSTRUCTION_STACK_DEPTH`] — Agave's CPI depth limit (9).
 
 use {
     crate::{
@@ -32,8 +31,9 @@ use {
     },
 };
 
-/// Per-instruction context: which transaction it belongs to, where in
-/// the CPI tree it sits, and what its position is among siblings.
+/// Per-instruction context: which transaction it belongs to, the index of
+/// its top-level instruction (itself, or the one it runs under), and where in
+/// the CPI tree it sits.
 #[derive(Debug, Clone)]
 pub struct InstructionMetadata {
     pub transaction_metadata: Arc<TransactionMetadata>,
@@ -49,12 +49,6 @@ enum LogType {
     CU,
     Finish,
 }
-
-const PRECOMPILE_PROGRAMS: &[&str] = &[
-    "Ed25519SigVerify111111111111111111111111111",
-    "KeccakSecp256k11111111111111111111111111111",
-    "Secp256r1SigVerify1111111111111111111111111",
-];
 
 /// Agave's CPI depth limit, matching its `MAX_INSTRUCTION_STACK_DEPTH_SIMD_0268`
 /// rather than the `MAX_INSTRUCTION_STACK_DEPTH` of 5 next to it.
@@ -93,14 +87,16 @@ impl InstructionMetadata {
             return Vec::new();
         }
 
-        let precompile_offset = self.count_precompiles_before_index();
-        let adjusted_absolute_path: Vec<u8> = if !self.absolute_path.is_empty() {
-            let mut adjusted = self.absolute_path.clone();
-            adjusted[0] = adjusted[0].saturating_sub(precompile_offset as u8);
-            adjusted
-        } else {
-            self.absolute_path.clone()
-        };
+        let TransactionMetadata { message, meta, .. } = self.transaction_metadata.as_ref();
+        let account_keys =
+            AccountKeys::new(message.static_account_keys(), Some(&meta.loaded_addresses));
+        let top_level_programs: Vec<Option<&Pubkey>> = message
+            .instructions()
+            .iter()
+            .map(|instruction| account_keys.get(instruction.program_id_index as usize))
+            .collect();
+        let mut next_top_level = 0;
+        let mut top_level_index = None;
 
         let mut extracted_logs = Vec::new();
         let mut current_stack_height = 0usize;
@@ -115,6 +111,20 @@ impl InstructionMetadata {
             match parsed_log {
                 LogType::Start(stack_height) => {
                     current_stack_height = stack_height;
+
+                    if stack_height == 1 {
+                        top_level_index = log
+                            .split_whitespace()
+                            .nth(1)
+                            .and_then(|program_id| program_id.parse::<Pubkey>().ok())
+                            .and_then(|program_id| {
+                                (next_top_level..top_level_programs.len())
+                                    .find(|&index| top_level_programs[index] == Some(&program_id))
+                            });
+                        if let Some(index) = top_level_index {
+                            next_top_level = index + 1;
+                        }
+                    }
 
                     let current_pos = if stack_height > last_stack_height {
                         0
@@ -134,11 +144,20 @@ impl InstructionMetadata {
                 _ => {}
             }
 
-            let current_path: Vec<u8> = (1..=current_stack_height)
-                .map(|level| position_at_level.get(&level).copied().unwrap_or(0))
+            if current_stack_height == 0 || !matches!(parsed_log, LogType::Data) {
+                continue;
+            }
+            let Some(top_level_index) = top_level_index else {
+                continue;
+            };
+            let current_path: Vec<u8> = std::iter::once(top_level_index as u8)
+                .chain(
+                    (2..=current_stack_height)
+                        .map(|level| position_at_level.get(&level).copied().unwrap_or(0)),
+                )
                 .collect();
 
-            if current_path == adjusted_absolute_path && matches!(parsed_log, LogType::Data) {
+            if current_path == self.absolute_path {
                 if let Some(fields) = log.strip_prefix(PROGRAM_DATA_LOG_PREFIX) {
                     extracted_logs.extend(fields.split_whitespace().filter_map(|field| {
                         base64::Engine::decode(&base64::engine::general_purpose::STANDARD, field)
@@ -149,31 +168,6 @@ impl InstructionMetadata {
         }
 
         extracted_logs
-    }
-
-    fn count_precompiles_before_index(&self) -> usize {
-        if self.absolute_path.is_empty() {
-            return 0;
-        }
-
-        let outer_index = self.absolute_path[0] as usize;
-        let account_keys = self.transaction_metadata.message.static_account_keys();
-        let instructions = self.transaction_metadata.message.instructions();
-
-        let mut precompile_count = 0;
-        for (idx, ix) in instructions.iter().enumerate() {
-            if idx >= outer_index {
-                break;
-            }
-            if let Some(program_id) = account_keys.get(ix.program_id_index as usize) {
-                let program_id_str = program_id.to_string();
-                if PRECOMPILE_PROGRAMS.contains(&program_id_str.as_str()) {
-                    precompile_count += 1;
-                }
-            }
-        }
-
-        precompile_count
     }
 
     fn has_assumed_stack_height(&self) -> bool {
@@ -411,8 +405,8 @@ impl IntoIterator for NestedInstructions {
 
 impl From<InstructionsWithMetadata> for NestedInstructions {
     fn from(instructions: InstructionsWithMetadata) -> Self {
-        // To avoid reallocations that result in dangling pointers.
-        // Therefore the number of "push"s must be calculated to set the capacity
+        // One slot per top-level instruction, so the top-level vector never
+        // grows. `UnsafeNestedBuilder` is sound with any capacity.
         let estimated_capacity = instructions
             .iter()
             .filter(|(meta, _)| meta.stack_height == 1)
@@ -452,11 +446,14 @@ impl UnsafeNestedBuilder {
                 inner_instructions: NestedInstructions::default(),
             };
 
-            // SAFETY:The following operation is safe.
-            // because:
-            // 1. All pointers come from pre-allocated Vec (no extension)
-            // 2. level_ptr does not guarantee any aliasing
-            // 3. Lifecycle is limited to the build() method
+            // SAFETY: `level_ptrs[k]` points to the last node pushed at stack
+            // height `k + 1`. Before a node of height `h` is pushed, the
+            // pointers for heights above `h` have been cleared, and the one for
+            // height `h`, which points into the vector being pushed to, is
+            // overwritten right after the push. The pointers for lower heights
+            // point to the ancestors themselves, which sit in vectors the push
+            // doesn't touch. So no pointer a reallocation leaves dangling is
+            // ever read, and none outlives `build`.
             unsafe {
                 if stack_height == 1 {
                     self.nested_ixs.push(new_instruction);
@@ -491,17 +488,10 @@ mod tests {
         stack_height: u32,
         absolute_path: Vec<u8>,
     ) -> (InstructionMetadata, Instruction) {
+        let logs = vec!["Program CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK invoke [1]".to_string(), "Program data: QMbN6CYIceLh9Vdh3ndmrpChVVDCYAykCoHLEYdQWNcAxLJNu7nWNHiJzugda0JT2xgyBCWGtm7/oWjb/wT2kcbwA0JRUuwSV88ABSiDPpXudmLYK2jIBhqh3sTXxnR7WMgtjWsyqjga53NruXU9Dj/hyRRE/RQ9xCEh3052KbW6tbtNksNK4HIr+0wAAAAAAAAAAAAAAACz/t2FxQIAAAAAAAAAAAAAACdJpynsFrOoMAAAAAAAAAD4JhBoAxAAAAAAAAAAAAAAhC8BAA==".to_string(), "Program CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK consumed 91799 of 185765 compute units".to_string(), "Program CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK success".to_string()];
         let metadata = InstructionMetadata {
-            transaction_metadata: Arc::new(TransactionMetadata {
-                meta: TransactionStatusMeta {
-                    log_messages: Some(vec!["Program CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK invoke [1]".to_string(), "Program data: QMbN6CYIceLh9Vdh3ndmrpChVVDCYAykCoHLEYdQWNcAxLJNu7nWNHiJzugda0JT2xgyBCWGtm7/oWjb/wT2kcbwA0JRUuwSV88ABSiDPpXudmLYK2jIBhqh3sTXxnR7WMgtjWsyqjga53NruXU9Dj/hyRRE/RQ9xCEh3052KbW6tbtNksNK4HIr+0wAAAAAAAAAAAAAAACz/t2FxQIAAAAAAAAAAAAAACdJpynsFrOoMAAAAAAAAAD4JhBoAxAAAAAAAAAAAAAAhC8BAA==".to_string(), "Program CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK consumed 91799 of 185765 compute units".to_string(), "Program CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK success".to_string()]),
-                    ..Default::default()
-                },
-                ..Default::default()
-            }),
-            stack_height,
             index,
-            absolute_path,
+            ..create_metadata_from_logs(absolute_path, stack_height, logs)
         };
         let instruction = Instruction {
             program_id: Pubkey::new_unique(),
@@ -544,6 +534,42 @@ mod tests {
             index: absolute_path.first().copied().unwrap_or(0) as u32,
             absolute_path,
         }
+    }
+
+    fn create_metadata_from_logs(
+        absolute_path: Vec<u8>,
+        stack_height: u32,
+        logs: Vec<String>,
+    ) -> InstructionMetadata {
+        let programs: Vec<Pubkey> = logs
+            .iter()
+            .filter_map(|log| {
+                log.strip_prefix("Program ")?
+                    .strip_suffix(" invoke [1]")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        let instructions = (1..=programs.len())
+            .map(
+                |program_id_index| solana_message::compiled_instruction::CompiledInstruction {
+                    program_id_index: program_id_index as u8,
+                    accounts: vec![],
+                    data: vec![],
+                },
+            )
+            .collect();
+        let account_keys = std::iter::once(Pubkey::new_unique())
+            .chain(programs)
+            .collect();
+
+        create_metadata_with_message(
+            absolute_path,
+            stack_height,
+            logs,
+            account_keys,
+            instructions,
+        )
     }
 
     #[test]
@@ -591,7 +617,7 @@ mod tests {
 
     #[test]
     fn test_decode_log_events_accepts_payloads_under_eight_bytes() {
-        let metadata = create_metadata_with_message(
+        let metadata = create_metadata_from_logs(
             vec![0],
             1,
             vec![
@@ -599,8 +625,6 @@ mod tests {
                 "Program data: CSo=".to_string(),
                 "Program CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK success".to_string(),
             ],
-            vec![],
-            vec![],
         );
 
         assert_eq!(metadata.decode_log_events(decode_tiny_event), vec![42]);
@@ -608,7 +632,7 @@ mod tests {
 
     #[test]
     fn test_decode_log_events_tries_each_program_data_field() {
-        let metadata = create_metadata_with_message(
+        let metadata = create_metadata_from_logs(
             vec![0],
             1,
             vec![
@@ -616,8 +640,6 @@ mod tests {
                 "Program data: Kg== CSo= CSs=".to_string(),
                 "Program CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK success".to_string(),
             ],
-            vec![],
-            vec![],
         );
 
         let mut tried = 0;
@@ -658,7 +680,7 @@ mod tests {
         ];
         let events = |absolute_path: Vec<u8>| {
             let stack_height = absolute_path.len() as u32;
-            create_metadata_with_message(absolute_path, stack_height, logs.clone(), vec![], vec![])
+            create_metadata_from_logs(absolute_path, stack_height, logs.clone())
                 .extract_event_log_data()
         };
 
@@ -677,8 +699,7 @@ mod tests {
             "Program CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK success".to_string(),
         ];
 
-        let events =
-            create_metadata_with_message(vec![0], 1, logs, vec![], vec![]).extract_event_log_data();
+        let events = create_metadata_from_logs(vec![0], 1, logs).extract_event_log_data();
 
         assert_eq!(events, vec![vec![9, 42]]);
     }
@@ -690,7 +711,7 @@ mod tests {
             "Program CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK success".to_string(),
         ];
 
-        create_metadata_with_message(vec![0], 1, logs, vec![], vec![]).extract_event_log_data()
+        create_metadata_from_logs(vec![0], 1, logs).extract_event_log_data()
     }
 
     #[test]
@@ -745,7 +766,7 @@ mod tests {
         ];
         let events = |absolute_path: Vec<u8>| {
             let stack_height = absolute_path.len() as u32;
-            create_metadata_with_message(absolute_path, stack_height, logs.clone(), vec![], vec![])
+            create_metadata_from_logs(absolute_path, stack_height, logs.clone())
                 .extract_event_log_data()
         };
 
@@ -813,132 +834,6 @@ mod tests {
             events(vec![0, 1], &[1, 2, 1, 2], Some(2)),
             vec![vec![9, 42]]
         );
-    }
-
-    #[test]
-    fn test_count_precompiles_before_index_no_precompiles() {
-        use solana_message::compiled_instruction::CompiledInstruction;
-
-        // Transaction structure:
-        // ix 0: program1
-        // ix 1: program2
-        //
-        // No precompiles present, so count before ix 1 should be 0.
-
-        let program1 = Pubkey::new_unique();
-        let program2 = Pubkey::new_unique();
-
-        let metadata = create_metadata_with_message(
-            vec![1],
-            1,
-            vec![],
-            vec![Pubkey::new_unique(), program1, program2],
-            vec![
-                CompiledInstruction {
-                    program_id_index: 1,
-                    accounts: vec![],
-                    data: vec![],
-                },
-                CompiledInstruction {
-                    program_id_index: 2,
-                    accounts: vec![],
-                    data: vec![],
-                },
-            ],
-        );
-
-        assert_eq!(metadata.count_precompiles_before_index(), 0);
-    }
-
-    #[test]
-    fn test_count_precompiles_before_index_with_ed25519() {
-        use solana_message::compiled_instruction::CompiledInstruction;
-
-        // Transaction structure:
-        // ix 0: Ed25519 precompile
-        // ix 1: program1
-        // ix 2: program2
-        //
-        // One precompile before ix 2, so count should be 1.
-
-        let ed25519 = Pubkey::from_str("Ed25519SigVerify111111111111111111111111111").unwrap();
-        let program1 = Pubkey::new_unique();
-        let program2 = Pubkey::new_unique();
-
-        let metadata = create_metadata_with_message(
-            vec![2],
-            1,
-            vec![],
-            vec![Pubkey::new_unique(), ed25519, program1, program2],
-            vec![
-                CompiledInstruction {
-                    program_id_index: 1,
-                    accounts: vec![],
-                    data: vec![],
-                },
-                CompiledInstruction {
-                    program_id_index: 2,
-                    accounts: vec![],
-                    data: vec![],
-                },
-                CompiledInstruction {
-                    program_id_index: 3,
-                    accounts: vec![],
-                    data: vec![],
-                },
-            ],
-        );
-
-        assert_eq!(metadata.count_precompiles_before_index(), 1);
-    }
-
-    #[test]
-    fn test_count_precompiles_before_index_with_multiple_precompiles() {
-        use solana_message::compiled_instruction::CompiledInstruction;
-
-        // Transaction structure:
-        // ix 0: Ed25519 precompile
-        // ix 1: Secp256k1 precompile
-        // ix 2: program1
-        // ix 3: program2
-        //
-        // Two precompiles before ix 3, so count should be 2.
-
-        let ed25519 = Pubkey::from_str("Ed25519SigVerify111111111111111111111111111").unwrap();
-        let secp256k1 = Pubkey::from_str("KeccakSecp256k11111111111111111111111111111").unwrap();
-        let program1 = Pubkey::new_unique();
-        let program2 = Pubkey::new_unique();
-
-        let metadata = create_metadata_with_message(
-            vec![3],
-            1,
-            vec![],
-            vec![Pubkey::new_unique(), ed25519, secp256k1, program1, program2],
-            vec![
-                CompiledInstruction {
-                    program_id_index: 1,
-                    accounts: vec![],
-                    data: vec![],
-                },
-                CompiledInstruction {
-                    program_id_index: 2,
-                    accounts: vec![],
-                    data: vec![],
-                },
-                CompiledInstruction {
-                    program_id_index: 3,
-                    accounts: vec![],
-                    data: vec![],
-                },
-                CompiledInstruction {
-                    program_id_index: 4,
-                    accounts: vec![],
-                    data: vec![],
-                },
-            ],
-        );
-
-        assert_eq!(metadata.count_precompiles_before_index(), 2);
     }
 
     #[test]
@@ -1186,8 +1081,103 @@ mod tests {
         let second_swap_extracted = second_swap_metadata.extract_event_log_data();
         assert_eq!(second_swap_extracted.len(), 1);
         assert_eq!(second_swap_extracted[0], b"swap_data_2");
+    }
 
-        assert_eq!(router_metadata.count_precompiles_before_index(), 2);
-        assert_eq!(first_swap_metadata.count_precompiles_before_index(), 2);
+    #[test]
+    fn test_extract_event_log_data_gives_a_precompile_no_events() {
+        use solana_message::compiled_instruction::CompiledInstruction;
+
+        let ed25519 = Pubkey::from_str("Ed25519SigVerify111111111111111111111111111").unwrap();
+        let program = Pubkey::new_unique();
+        let instruction = |program_id_index: u8| CompiledInstruction {
+            program_id_index,
+            accounts: vec![],
+            data: vec![],
+        };
+        let logs = vec![
+            format!("Program {program} invoke [1]"),
+            "Program data: CSo=".to_string(),
+            format!("Program {program} success"),
+            format!("Program {program} invoke [1]"),
+            "Program data: Kg==".to_string(),
+            format!("Program {program} success"),
+        ];
+        let events = |index: u8| {
+            create_metadata_with_message(
+                vec![index],
+                1,
+                logs.clone(),
+                vec![Pubkey::new_unique(), ed25519, program],
+                vec![instruction(2), instruction(1), instruction(2)],
+            )
+            .extract_event_log_data()
+        };
+
+        assert_eq!(events(0), vec![vec![9, 42]]);
+        assert!(events(1).is_empty());
+        assert_eq!(events(2), vec![vec![42]]);
+    }
+
+    #[test]
+    fn test_extract_event_log_data_after_a_precompile_that_logs() {
+        let keccak = Pubkey::from_str("KeccakSecp256k11111111111111111111111111111").unwrap();
+        let [first, second] = [(); 2].map(|_| Pubkey::new_unique());
+        let logs = vec![
+            format!("Program {keccak} invoke [1]"),
+            format!("Program {keccak} success"),
+            format!("Program {first} invoke [1]"),
+            "Program data: CSo=".to_string(),
+            format!("Program {first} success"),
+            format!("Program {second} invoke [1]"),
+            "Program data: Kg==".to_string(),
+            format!("Program {second} success"),
+        ];
+        let events = |index: u8| {
+            create_metadata_from_logs(vec![index], 1, logs.clone()).extract_event_log_data()
+        };
+
+        assert!(events(0).is_empty());
+        assert_eq!(events(1), vec![vec![9, 42]]);
+        assert_eq!(events(2), vec![vec![42]]);
+    }
+
+    #[test]
+    fn test_extract_event_log_data_after_an_instruction_that_logs_nothing() {
+        use solana_message::compiled_instruction::CompiledInstruction;
+
+        let compute_budget =
+            Pubkey::from_str("ComputeBudget111111111111111111111111111111").unwrap();
+        let [first, second, inner] = [(); 3].map(|_| Pubkey::new_unique());
+        let instruction = |program_id_index: u8| CompiledInstruction {
+            program_id_index,
+            accounts: vec![],
+            data: vec![],
+        };
+        let logs = vec![
+            format!("Program {first} invoke [1]"),
+            "Program data: CSo=".to_string(),
+            format!("Program {inner} invoke [2]"),
+            "Program data: Kg==".to_string(),
+            format!("Program {inner} success"),
+            format!("Program {first} success"),
+            format!("Program {second} invoke [1]"),
+            "Program data: Kw==".to_string(),
+            format!("Program {second} success"),
+        ];
+        let events = |absolute_path: Vec<u8>| {
+            create_metadata_with_message(
+                absolute_path.clone(),
+                absolute_path.len() as u32,
+                logs.clone(),
+                vec![Pubkey::new_unique(), compute_budget, first, second, inner],
+                vec![instruction(1), instruction(2), instruction(3)],
+            )
+            .extract_event_log_data()
+        };
+
+        assert!(events(vec![0]).is_empty());
+        assert_eq!(events(vec![1]), vec![vec![9, 42]]);
+        assert_eq!(events(vec![1, 0]), vec![vec![42]]);
+        assert_eq!(events(vec![2]), vec![vec![43]]);
     }
 }

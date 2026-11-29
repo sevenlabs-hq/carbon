@@ -6,10 +6,11 @@
 //!   payload)`.
 //! - [`ArrangeAccounts`] — turns the positional `&[AccountMeta]` of an
 //!   instruction into a typed accounts struct.
-//! - Newtypes for layouts `#[derive(BorshDeserialize)]` reads at the wrong
-//!   width, each consuming exactly the bytes its field occupies:
-//!   [`PrefixString`], [`U64PrefixString`], [`U64PrefixBytes`],
-//!   [`U8PrefixBytes`], [`RemainderVec`] and [`ZeroableOptionPubkey`].
+//! - Newtypes for the layouts generated decoders read by hand, each
+//!   consuming exactly the bytes its field occupies: [`PrefixString`] and
+//!   [`U64PrefixString`] (a 32-bit length prefix, borsh's default, or a
+//!   64-bit one), [`U64PrefixBytes`], [`U8PrefixBytes`], [`RemainderVec`]
+//!   and [`ZeroableOptionPubkey`].
 
 use std::{
     io::{Error, ErrorKind, Read, Result, Write},
