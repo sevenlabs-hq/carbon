@@ -369,11 +369,14 @@ impl Datasource for LaserStreamGeyserClient {
 
                         match geyser_client.subscribe_with_request(Some(subscribe_request.clone())).await {
                             Ok((mut subscribe_tx, mut stream)) => {
-                                reconnect_attempts = 0; // Reset on successful connection
-
+                                let session_start = std::time::Instant::now();
                                 while let Some(message) = stream.next().await {
                                     if cancellation_token.is_cancelled() {
                                         return Ok(());
+                                    }
+
+                                    if message.as_ref().is_ok_and(|msg| !matches!(msg.update_oneof, Some(UpdateOneof::Ping(_) | UpdateOneof::Pong(_)))) {
+                                        reconnect_attempts = 0;
                                     }
 
                                     match message {
@@ -481,11 +484,17 @@ impl Datasource for LaserStreamGeyserClient {
                                         },
                                         Err(error) => {
                                             log::error!("Geyser stream error, will reconnect: {error:?}");
-                                            break;
+                                            if session_start.elapsed() >= Duration::from_millis(RECONNECTION_DELAY_MS) {
+                                                reconnect_attempts = 0;
+                                            }
+                                            return Err(carbon_core::error::Error::FailedToConsumeDatasource(error.to_string()));
                                         }
                                     }
                                 }
-                                Ok(())
+                                if session_start.elapsed() >= Duration::from_millis(RECONNECTION_DELAY_MS) {
+                                    reconnect_attempts = 0;
+                                }
+                                Err(carbon_core::error::Error::FailedToConsumeDatasource("the server closed the stream".to_string()))
                             }
                             Err(e) => {
                                 log::error!("Failed to subscribe, will retry after {RECONNECTION_DELAY_MS} ms: {e:?}");
