@@ -402,7 +402,9 @@ impl Datasource for YellowstoneGrpcGeyserClient {
 
                                     match message {
                                         Ok(msg) => {
-                                            reconnect_delay = Duration::from_millis(RECONNECT_INITIAL_DELAY_MS);
+                                            if !matches!(msg.update_oneof, Some(UpdateOneof::Ping(_) | UpdateOneof::Pong(_))) {
+                                                reconnect_delay = Duration::from_millis(RECONNECT_INITIAL_DELAY_MS);
+                                            }
                                             if first_message_after_reconnect {
                                                 let current_slot = match &msg.update_oneof {
                                                     Some(UpdateOneof::Account(ref update)) => Some(update.slot),
