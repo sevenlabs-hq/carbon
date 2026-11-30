@@ -8,6 +8,7 @@ pub struct Deactivate {}
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DeactivateInstructionAccounts {
     pub stake: solana_pubkey::Pubkey,
+    pub clock_sysvar: Option<solana_pubkey::Pubkey>,
     pub stake_authority: solana_pubkey::Pubkey,
     pub remaining: Vec<solana_instruction::AccountMeta>,
 }
@@ -39,12 +40,25 @@ impl ArrangeAccounts for Deactivate {
         let mut iter = accounts.iter();
 
         let stake = next_account(&mut iter)?;
+        let clock_sysvar = if iter.as_slice().first().is_some_and(|meta| {
+            meta.pubkey
+                == const {
+                    solana_pubkey::Pubkey::from_str_const(
+                        "SysvarC1ock11111111111111111111111111111111",
+                    )
+                }
+        }) {
+            next_account(&mut iter)
+        } else {
+            None
+        };
         let stake_authority = next_account(&mut iter)?;
 
         let remaining = iter.as_slice();
 
         Some(DeactivateInstructionAccounts {
             stake,
+            clock_sysvar,
             stake_authority,
             remaining: remaining.to_vec(),
         })

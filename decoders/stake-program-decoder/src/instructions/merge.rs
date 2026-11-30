@@ -9,6 +9,8 @@ pub struct Merge {}
 pub struct MergeInstructionAccounts {
     pub destination_stake: solana_pubkey::Pubkey,
     pub source_stake: solana_pubkey::Pubkey,
+    pub clock_sysvar: Option<solana_pubkey::Pubkey>,
+    pub stake_history: Option<solana_pubkey::Pubkey>,
     pub stake_authority: solana_pubkey::Pubkey,
     pub remaining: Vec<solana_instruction::AccountMeta>,
 }
@@ -41,6 +43,30 @@ impl ArrangeAccounts for Merge {
 
         let destination_stake = next_account(&mut iter)?;
         let source_stake = next_account(&mut iter)?;
+        let clock_sysvar = if iter.as_slice().first().is_some_and(|meta| {
+            meta.pubkey
+                == const {
+                    solana_pubkey::Pubkey::from_str_const(
+                        "SysvarC1ock11111111111111111111111111111111",
+                    )
+                }
+        }) {
+            next_account(&mut iter)
+        } else {
+            None
+        };
+        let stake_history = if iter.as_slice().first().is_some_and(|meta| {
+            meta.pubkey
+                == const {
+                    solana_pubkey::Pubkey::from_str_const(
+                        "SysvarStakeHistory1111111111111111111111111",
+                    )
+                }
+        }) {
+            next_account(&mut iter)
+        } else {
+            None
+        };
         let stake_authority = next_account(&mut iter)?;
 
         let remaining = iter.as_slice();
@@ -48,6 +74,8 @@ impl ArrangeAccounts for Merge {
         Some(MergeInstructionAccounts {
             destination_stake,
             source_stake,
+            clock_sysvar,
+            stake_history,
             stake_authority,
             remaining: remaining.to_vec(),
         })

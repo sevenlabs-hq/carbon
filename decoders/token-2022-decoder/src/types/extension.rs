@@ -8,7 +8,7 @@ use {
     std::collections::HashMap,
 };
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[derive(Debug, Clone, borsh::BorshSerialize, borsh::BorshDeserialize, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Extension {
     Uninitialized,
     TransferFeeConfig {
@@ -226,6 +226,402 @@ pub enum Extension {
         /// Authority that is required for burning
         authority: Option<Pubkey>,
     },
+}
+
+// The tag is a u16, wider than the one byte borsh's derive reads.
+impl borsh::BorshDeserialize for Extension {
+    fn deserialize_reader<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
+        let tag: u16 = borsh::BorshDeserialize::deserialize_reader(reader)?;
+        match tag {
+            0 => Ok(Self::Uninitialized),
+            1 => Ok(Self::TransferFeeConfig {
+                transfer_fee_config_authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                withdraw_withheld_authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                withheld_amount: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                older_transfer_fee: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                newer_transfer_fee: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            2 => Ok(Self::TransferFeeAmount {
+                withheld_amount: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            3 => Ok(Self::MintCloseAuthority {
+                close_authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            4 => Ok(Self::ConfidentialTransferMint {
+                authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                auto_approve_new_accounts: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                auditor_elgamal_pubkey: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            5 => Ok(Self::ConfidentialTransferAccount {
+                approved: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                elgamal_pubkey: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                pending_balance_low: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                pending_balance_high: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                available_balance: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                decryptable_available_balance: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                allow_confidential_credits: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                allow_non_confidential_credits: borsh::BorshDeserialize::deserialize_reader(
+                    reader,
+                )?,
+                pending_balance_credit_counter: borsh::BorshDeserialize::deserialize_reader(
+                    reader,
+                )?,
+                maximum_pending_balance_credit_counter:
+                    borsh::BorshDeserialize::deserialize_reader(reader)?,
+                expected_pending_balance_credit_counter:
+                    borsh::BorshDeserialize::deserialize_reader(reader)?,
+                actual_pending_balance_credit_counter: borsh::BorshDeserialize::deserialize_reader(
+                    reader,
+                )?,
+            }),
+            6 => Ok(Self::DefaultAccountState {
+                state: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            7 => Ok(Self::ImmutableOwner {}),
+            8 => Ok(Self::MemoTransfer {
+                require_incoming_transfer_memos: borsh::BorshDeserialize::deserialize_reader(
+                    reader,
+                )?,
+            }),
+            9 => Ok(Self::NonTransferable {}),
+            10 => Ok(Self::InterestBearingConfig {
+                rate_authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                initialization_timestamp: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                pre_update_average_rate: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                last_update_timestamp: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                current_rate: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            11 => Ok(Self::CpiGuard {
+                lock_cpi: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            12 => Ok(Self::PermanentDelegate {
+                delegate: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            13 => Ok(Self::NonTransferableAccount {}),
+            14 => Ok(Self::TransferHook {
+                authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                program_id: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            15 => Ok(Self::TransferHookAccount {
+                transferring: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            16 => Ok(Self::ConfidentialTransferFee {
+                authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                elgamal_pubkey: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                harvest_to_mint_enabled: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                withheld_amount: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            17 => Ok(Self::ConfidentialTransferFeeAmount {
+                withheld_amount: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            18 => Ok(Self::MetadataPointer {
+                authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                metadata_address: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            19 => Ok(Self::TokenMetadata {
+                update_authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                mint: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                name: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                symbol: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                uri: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                additional_metadata: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            20 => Ok(Self::GroupPointer {
+                authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                group_address: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            21 => Ok(Self::TokenGroup {
+                update_authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                mint: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                size: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                max_size: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            22 => Ok(Self::GroupMemberPointer {
+                authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                member_address: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            23 => Ok(Self::TokenGroupMember {
+                mint: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                group: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                member_number: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            24 => Ok(Self::ConfidentialMintBurn {
+                confidential_supply: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                decryptable_supply: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                supply_elgamal_pubkey: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                pending_burn: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            25 => Ok(Self::ScaledUiAmountConfig {
+                authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                multiplier: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                new_multiplier_effective_timestamp: borsh::BorshDeserialize::deserialize_reader(
+                    reader,
+                )?,
+                new_multiplier: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            26 => Ok(Self::PausableConfig {
+                authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+                paused: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            27 => Ok(Self::PausableAccount {}),
+            28 => Ok(Self::PermissionedBurn {
+                authority: borsh::BorshDeserialize::deserialize_reader(reader)?,
+            }),
+            _ => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "unknown enum tag",
+            )),
+        }
+    }
+}
+
+impl borsh::BorshSerialize for Extension {
+    fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
+        match self {
+            Self::Uninitialized => {
+                borsh::BorshSerialize::serialize(&0u16, writer)?;
+            }
+            Self::TransferFeeConfig {
+                transfer_fee_config_authority: field0,
+                withdraw_withheld_authority: field1,
+                withheld_amount: field2,
+                older_transfer_fee: field3,
+                newer_transfer_fee: field4,
+            } => {
+                borsh::BorshSerialize::serialize(&1u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+                borsh::BorshSerialize::serialize(field2, writer)?;
+                borsh::BorshSerialize::serialize(field3, writer)?;
+                borsh::BorshSerialize::serialize(field4, writer)?;
+            }
+            Self::TransferFeeAmount {
+                withheld_amount: field0,
+            } => {
+                borsh::BorshSerialize::serialize(&2u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+            }
+            Self::MintCloseAuthority {
+                close_authority: field0,
+            } => {
+                borsh::BorshSerialize::serialize(&3u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+            }
+            Self::ConfidentialTransferMint {
+                authority: field0,
+                auto_approve_new_accounts: field1,
+                auditor_elgamal_pubkey: field2,
+            } => {
+                borsh::BorshSerialize::serialize(&4u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+                borsh::BorshSerialize::serialize(field2, writer)?;
+            }
+            Self::ConfidentialTransferAccount {
+                approved: field0,
+                elgamal_pubkey: field1,
+                pending_balance_low: field2,
+                pending_balance_high: field3,
+                available_balance: field4,
+                decryptable_available_balance: field5,
+                allow_confidential_credits: field6,
+                allow_non_confidential_credits: field7,
+                pending_balance_credit_counter: field8,
+                maximum_pending_balance_credit_counter: field9,
+                expected_pending_balance_credit_counter: field10,
+                actual_pending_balance_credit_counter: field11,
+            } => {
+                borsh::BorshSerialize::serialize(&5u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+                borsh::BorshSerialize::serialize(field2, writer)?;
+                borsh::BorshSerialize::serialize(field3, writer)?;
+                borsh::BorshSerialize::serialize(field4, writer)?;
+                borsh::BorshSerialize::serialize(field5, writer)?;
+                borsh::BorshSerialize::serialize(field6, writer)?;
+                borsh::BorshSerialize::serialize(field7, writer)?;
+                borsh::BorshSerialize::serialize(field8, writer)?;
+                borsh::BorshSerialize::serialize(field9, writer)?;
+                borsh::BorshSerialize::serialize(field10, writer)?;
+                borsh::BorshSerialize::serialize(field11, writer)?;
+            }
+            Self::DefaultAccountState { state: field0 } => {
+                borsh::BorshSerialize::serialize(&6u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+            }
+            Self::ImmutableOwner {} => {
+                borsh::BorshSerialize::serialize(&7u16, writer)?;
+            }
+            Self::MemoTransfer {
+                require_incoming_transfer_memos: field0,
+            } => {
+                borsh::BorshSerialize::serialize(&8u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+            }
+            Self::NonTransferable {} => {
+                borsh::BorshSerialize::serialize(&9u16, writer)?;
+            }
+            Self::InterestBearingConfig {
+                rate_authority: field0,
+                initialization_timestamp: field1,
+                pre_update_average_rate: field2,
+                last_update_timestamp: field3,
+                current_rate: field4,
+            } => {
+                borsh::BorshSerialize::serialize(&10u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+                borsh::BorshSerialize::serialize(field2, writer)?;
+                borsh::BorshSerialize::serialize(field3, writer)?;
+                borsh::BorshSerialize::serialize(field4, writer)?;
+            }
+            Self::CpiGuard { lock_cpi: field0 } => {
+                borsh::BorshSerialize::serialize(&11u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+            }
+            Self::PermanentDelegate { delegate: field0 } => {
+                borsh::BorshSerialize::serialize(&12u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+            }
+            Self::NonTransferableAccount {} => {
+                borsh::BorshSerialize::serialize(&13u16, writer)?;
+            }
+            Self::TransferHook {
+                authority: field0,
+                program_id: field1,
+            } => {
+                borsh::BorshSerialize::serialize(&14u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+            }
+            Self::TransferHookAccount {
+                transferring: field0,
+            } => {
+                borsh::BorshSerialize::serialize(&15u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+            }
+            Self::ConfidentialTransferFee {
+                authority: field0,
+                elgamal_pubkey: field1,
+                harvest_to_mint_enabled: field2,
+                withheld_amount: field3,
+            } => {
+                borsh::BorshSerialize::serialize(&16u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+                borsh::BorshSerialize::serialize(field2, writer)?;
+                borsh::BorshSerialize::serialize(field3, writer)?;
+            }
+            Self::ConfidentialTransferFeeAmount {
+                withheld_amount: field0,
+            } => {
+                borsh::BorshSerialize::serialize(&17u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+            }
+            Self::MetadataPointer {
+                authority: field0,
+                metadata_address: field1,
+            } => {
+                borsh::BorshSerialize::serialize(&18u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+            }
+            Self::TokenMetadata {
+                update_authority: field0,
+                mint: field1,
+                name: field2,
+                symbol: field3,
+                uri: field4,
+                additional_metadata: field5,
+            } => {
+                borsh::BorshSerialize::serialize(&19u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+                borsh::BorshSerialize::serialize(field2, writer)?;
+                borsh::BorshSerialize::serialize(field3, writer)?;
+                borsh::BorshSerialize::serialize(field4, writer)?;
+                borsh::BorshSerialize::serialize(field5, writer)?;
+            }
+            Self::GroupPointer {
+                authority: field0,
+                group_address: field1,
+            } => {
+                borsh::BorshSerialize::serialize(&20u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+            }
+            Self::TokenGroup {
+                update_authority: field0,
+                mint: field1,
+                size: field2,
+                max_size: field3,
+            } => {
+                borsh::BorshSerialize::serialize(&21u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+                borsh::BorshSerialize::serialize(field2, writer)?;
+                borsh::BorshSerialize::serialize(field3, writer)?;
+            }
+            Self::GroupMemberPointer {
+                authority: field0,
+                member_address: field1,
+            } => {
+                borsh::BorshSerialize::serialize(&22u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+            }
+            Self::TokenGroupMember {
+                mint: field0,
+                group: field1,
+                member_number: field2,
+            } => {
+                borsh::BorshSerialize::serialize(&23u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+                borsh::BorshSerialize::serialize(field2, writer)?;
+            }
+            Self::ConfidentialMintBurn {
+                confidential_supply: field0,
+                decryptable_supply: field1,
+                supply_elgamal_pubkey: field2,
+                pending_burn: field3,
+            } => {
+                borsh::BorshSerialize::serialize(&24u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+                borsh::BorshSerialize::serialize(field2, writer)?;
+                borsh::BorshSerialize::serialize(field3, writer)?;
+            }
+            Self::ScaledUiAmountConfig {
+                authority: field0,
+                multiplier: field1,
+                new_multiplier_effective_timestamp: field2,
+                new_multiplier: field3,
+            } => {
+                borsh::BorshSerialize::serialize(&25u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+                borsh::BorshSerialize::serialize(field2, writer)?;
+                borsh::BorshSerialize::serialize(field3, writer)?;
+            }
+            Self::PausableConfig {
+                authority: field0,
+                paused: field1,
+            } => {
+                borsh::BorshSerialize::serialize(&26u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+                borsh::BorshSerialize::serialize(field1, writer)?;
+            }
+            Self::PausableAccount {} => {
+                borsh::BorshSerialize::serialize(&27u16, writer)?;
+            }
+            Self::PermissionedBurn { authority: field0 } => {
+                borsh::BorshSerialize::serialize(&28u16, writer)?;
+                borsh::BorshSerialize::serialize(field0, writer)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Extension {
