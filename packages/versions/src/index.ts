@@ -17,7 +17,7 @@ export type CrateDependency =
       };
 
 export const CARBON_VERSION = '2.0.0';
-export const CARBON_MSRV = '1.97.1';
+export const CARBON_MSRV = '1.98.1';
 
 export const VERSIONS: Record<string, CrateDependency> = {
     /// Carbon crates
@@ -41,14 +41,14 @@ export const VERSIONS: Record<string, CrateDependency> = {
     'carbon-validator-snapshot-datasource': CARBON_VERSION,
     'carbon-yellowstone-grpc-datasource': CARBON_VERSION,
     /// Solana crates
-    'solana-account': '4.3.2',
+    'solana-account': '5.0.0',
     'solana-account-decoder': {
-        version: '=4.3.0',
+        version: '=4.4.2',
         features: ['agave-unstable-api'],
     },
-    'solana-client': '=4.3.0',
+    'solana-client': '=4.4.2',
     'solana-instruction': {
-        version: '3.4.1',
+        version: '4.0.0',
         defaultFeatures: false,
     },
     'solana-pubkey': {
@@ -57,7 +57,7 @@ export const VERSIONS: Record<string, CrateDependency> = {
     },
     'solana-commitment-config': '3.1.1',
     'solana-transaction-status': {
-        version: '=4.3.0',
+        version: '=4.4.2',
         features: ['agave-unstable-api'],
     },
     /// SPL Token 2022 dependencies
