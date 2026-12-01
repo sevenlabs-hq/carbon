@@ -231,7 +231,6 @@ impl SnapshotState {
         };
 
         let processing_settings = ProcessOptions {
-            accounts_db_skip_shrink: true,
             accounts_db_config: accounts_db_settings,
             ..Default::default()
         };

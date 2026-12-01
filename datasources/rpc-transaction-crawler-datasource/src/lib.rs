@@ -438,6 +438,7 @@ fn transaction_fetcher(
                                         commitment.unwrap_or(CommitmentConfig::confirmed()),
                                     ),
                                     max_supported_transaction_version: Some(1),
+                                    min_context_slot: None,
                                 },
                             ).await {
                                 Ok(tx) => {

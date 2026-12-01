@@ -6,7 +6,7 @@ exclude = ["datasources/jito-shredstream-grpc-datasource"]
 resolver = "2"
 
 [workspace.package]
-rust-version = "1.97.1"
+rust-version = "1.98.1"
 version = "2.0.0"
 edition = "2021"
 license = "MIT"
@@ -110,34 +110,34 @@ carbon-wavebreak-decoder = { path = "decoders/wavebreak-decoder", version = "2.0
 carbon-zeta-decoder = { path = "decoders/zeta-decoder", version = "2.0.0" }
 
 # solana
-agave-snapshots = { version = "=4.3.0", features = ["agave-unstable-api"] }
-solana-account = "4.3.2"
-solana-account-decoder = { version = "=4.3.0", features = ["agave-unstable-api"] }
-solana-account-decoder-client-types = { version = "=4.3.0", features = ["agave-unstable-api"] }
-solana-accounts-db = { version = "=4.3.0", features = ["agave-unstable-api"] }
+agave-snapshots = { version = "=4.4.2", features = ["agave-unstable-api"] }
+solana-account = "5.0.0"
+solana-account-decoder = { version = "=4.4.2", features = ["agave-unstable-api"] }
+solana-account-decoder-client-types = { version = "=4.4.2", features = ["agave-unstable-api"] }
+solana-accounts-db = { version = "=4.4.2", features = ["agave-unstable-api"] }
 solana-address = "2.8.0"
-solana-client = "=4.3.0"
-solana-clock = "3.1.1"
+solana-client = "=4.4.2"
+solana-clock = "4.0.0"
 solana-commitment-config = "3.1.1"
-solana-entry = { version = "=4.3.0", features = ["agave-unstable-api"] }
-solana-genesis-utils = { version = "=4.3.0", features = ["agave-unstable-api"] }
+solana-entry = { version = "=4.4.2", features = ["agave-unstable-api"] }
+solana-genesis-utils = { version = "=4.4.2", features = ["agave-unstable-api"] }
 solana-hash = { version = "4.5.0", features = ["decode"] }
-solana-instruction = { version = "3.4.1", default-features = false }
-solana-ledger = { version = "=4.3.0", features = ["agave-unstable-api"] }
-solana-message = { version = "4.4.1", features = ["wincode"] }
+solana-instruction = { version = "4.0.0", default-features = false }
+solana-ledger = { version = "=4.4.2", features = ["agave-unstable-api"] }
+solana-message = { version = "5.0.0", features = ["wincode"] }
 solana-program = { version = "4.0.0", features = ["borsh"] }
 solana-program-pack = "3.1.0"
 solana-pubkey = { version = "4.2.1", features = ["borsh", "curve25519", "serde"] }
 solana-reward-info = "7.0.0"
-solana-runtime = { version = "=4.3.0", features = ["agave-unstable-api"] }
+solana-runtime = { version = "=4.4.2", features = ["agave-unstable-api"] }
 solana-sdk-ids = "3.1.0"
 solana-signature = { version = "3.4.1", features = ["rand"] }
-solana-storage-proto = { version = "=4.3.0", features = ["agave-unstable-api"] }
-solana-transaction = { version = "4.1.6", features = ["wincode"] }
-solana-transaction-context = { version = "=4.3.0", features = ["agave-unstable-api", "bincode"] }
-solana-transaction-error = "3.3.2"
-solana-transaction-status = { version = "=4.3.0", features = ["agave-unstable-api"] }
-solana-transaction-status-client-types = { version = "=4.3.0", features = ["agave-unstable-api"] }
+solana-storage-proto = { version = "=4.4.2", features = ["agave-unstable-api"] }
+solana-transaction = { version = "5.0.0", features = ["wincode"] }
+solana-transaction-context = { version = "=4.4.2", features = ["agave-unstable-api", "bincode"] }
+solana-transaction-error = "4.0.0"
+solana-transaction-status = { version = "=4.4.2", features = ["agave-unstable-api"] }
+solana-transaction-status-client-types = { version = "=4.4.2", features = ["agave-unstable-api"] }
 spl-pod = "0.7.3"
 spl-token-2022 = "11.0.0"
 spl-token-group-interface = "0.7.2"
@@ -230,7 +230,7 @@ wincode = "0.6.1"
 xxhash-rust = { version = "0.8.19", features = ["xxh64"] }
 zstd = { version = "0.13.3", default-features = false }
 
-# solana-ledger 4.3.0 uses RocksDB APIs that exist only in Anza's fork; Agave
+# solana-ledger 4.4.2 uses RocksDB APIs that exist only in Anza's fork; Agave
 # applies the same patch in its own workspace.
 [patch.crates-io]
 librocksdb-sys = { git = "https://github.com/anza-xyz/rust-rocksdb", rev = "4dba80dfe9434e595a971f5b2985ff9ba4fb31e7" }
