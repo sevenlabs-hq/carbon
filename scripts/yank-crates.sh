@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-VERSION="${VERSION:-2.0.0}"
+VERSION="${VERSION:-3.0.0}"
 
 workspace_crates=(
     carbon-macros
@@ -16,6 +16,7 @@ workspace_crates=(
     carbon-helius-gpa-v2-datasource
     carbon-helius-gtfa-datasource
     carbon-helius-laserstream-datasource
+    carbon-jetstreamer-datasource
     carbon-rpc-block-crawler-datasource
     carbon-rpc-block-subscribe-datasource
     carbon-rpc-gpa-datasource
@@ -48,6 +49,7 @@ workspace_crates=(
     carbon-kamino-limit-order-decoder
     carbon-kamino-vault-decoder
     carbon-lifinity-amm-v2-decoder
+    carbon-loader-v3-program-decoder
     carbon-marginfi-v2-decoder
     carbon-marinade-finance-decoder
     carbon-memo-program-decoder

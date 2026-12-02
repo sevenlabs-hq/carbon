@@ -16,7 +16,7 @@ export type CrateDependency =
           defaultFeatures?: boolean;
       };
 
-export const CARBON_VERSION = '2.0.0';
+export const CARBON_VERSION = '3.0.0';
 export const CARBON_MSRV = '1.98.1';
 
 export const VERSIONS: Record<string, CrateDependency> = {

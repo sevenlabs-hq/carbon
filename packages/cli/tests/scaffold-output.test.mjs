@@ -57,9 +57,9 @@ test('scaffolds a Carbon 2 Transaction V1-ready RPC project', () => {
 
         assert.match(cargoToml, /rust-version = "1\.98\.1"/);
         assert.match(decoderCargoToml, /rust-version = "1\.98\.1"/);
-        assert.match(cargoToml, /carbon-core = \{ version = "2\.0\.0", default-features = false \}/);
+        assert.match(cargoToml, /carbon-core = \{ version = "3\.0\.0", default-features = false \}/);
         assert.doesNotMatch(cargoToml, /features = \["postgres", "graphql"\]/);
-        assert.match(cargoToml, /carbon-rpc-block-subscribe-datasource = "2\.0\.0"/);
+        assert.match(cargoToml, /carbon-rpc-block-subscribe-datasource = "3\.0\.0"/);
         assert.match(cargoToml, /solana-client = "=4\.4\.2"/);
         assert.match(
             cargoToml,

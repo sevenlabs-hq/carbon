@@ -1,6 +1,6 @@
 [package]
 name = "carbon-address-lookup-table-decoder"
-version = "2.0.0"
+version = "3.0.0"
 rust-version = { workspace = true }
 edition = { workspace = true }
 description = "Address lookup table program decoder"

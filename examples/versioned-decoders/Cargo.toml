@@ -1,6 +1,6 @@
 [package]
 name = "versioned-decoders-carbon-example"
-version = "2.0.0"
+version = "3.0.0"
 publish = false
 rust-version = { workspace = true }
 edition = { workspace = true }

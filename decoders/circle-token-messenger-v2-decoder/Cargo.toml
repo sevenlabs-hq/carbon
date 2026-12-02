@@ -1,6 +1,6 @@
 [package]
 name = "carbon-circle-token-messenger-v2-decoder"
-version = "2.0.0"
+version = "3.0.0"
 rust-version = { workspace = true }
 edition = { workspace = true }
 description = "Circle CCTP Token Messenger V2 Decoder"

@@ -47,6 +47,7 @@ workspace_crates=(
     carbon-kamino-limit-order-decoder
     carbon-kamino-vault-decoder
     carbon-lifinity-amm-v2-decoder
+    carbon-loader-v3-program-decoder
     carbon-marginfi-v2-decoder
     carbon-marinade-finance-decoder
     carbon-memo-program-decoder
