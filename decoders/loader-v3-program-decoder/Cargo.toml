@@ -8,7 +8,7 @@ license = { workspace = true }
 readme = "README.md"
 repository = { workspace = true }
 homepage = "https://carbon.sevenlabs.org/decoders/loader-v3-program"
-keywords = ["solana", "decoder", "loader", "bpf-loader-upgradeable"]
+keywords = ["solana", "decoder", "loader", "bpf", "upgradeable"]
 categories = ["encoding"]
 
 [lib]
