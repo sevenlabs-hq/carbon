@@ -23,7 +23,7 @@ function versionOf(dependency) {
 }
 
 test('pins the supported Carbon release line consistently', () => {
-    assert.equal(CARBON_VERSION, '2.0.0');
+    assert.equal(CARBON_VERSION, '3.0.0');
     assert.equal(CARBON_MSRV, '1.98.1');
 
     for (const [crate, dependency] of Object.entries(VERSIONS).filter(([crate]) => crate.startsWith('carbon-'))) {

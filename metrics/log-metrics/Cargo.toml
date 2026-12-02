@@ -1,6 +1,6 @@
 [package]
 name = "carbon-log-metrics"
-version = "2.0.0"
+version = "3.0.0"
 rust-version = { workspace = true }
 description = "Log Metrics"
 license = { workspace = true }

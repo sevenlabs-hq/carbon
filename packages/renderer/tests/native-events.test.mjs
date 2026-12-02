@@ -112,8 +112,8 @@ test('renders native Codama events with their IDL-defined CPI discriminator', ()
 
         const cargoToml = readFileSync(join(outputDirectory, 'Cargo.toml'), 'utf8');
         assert.match(cargoToml, /rust-version = "1\.98\.1"/);
-        assert.match(cargoToml, /carbon-core = \{ version = "2\.0\.0"/);
-        assert.match(cargoToml, /carbon-test-utils = "2\.0\.0"/);
+        assert.match(cargoToml, /carbon-core = \{ version = "3\.0\.0"/);
+        assert.match(cargoToml, /carbon-test-utils = "3\.0\.0"/);
     } finally {
         rmSync(outputDirectory, { force: true, recursive: true });
     }

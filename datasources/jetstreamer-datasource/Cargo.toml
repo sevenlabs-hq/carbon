@@ -2,7 +2,7 @@
 name = "carbon-jetstreamer-datasource"
 description = "Carbon Jetstreamer Datasource"
 license = { workspace = true }
-version = "2.0.0"
+version = "3.0.0"
 rust-version = { workspace = true }
 # The vendored firehose is written for the 2024 edition.
 edition = "2024"
