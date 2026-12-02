@@ -2,7 +2,10 @@ mod downloader;
 
 use {
     agave_snapshots::{
-        paths::get_highest_full_snapshot_archive_info,
+        paths::{
+            get_highest_full_snapshot_archive_info, get_highest_incremental_snapshot_archive_info,
+        },
+        snapshot_archive_info::SnapshotArchiveInfoGetter,
         snapshot_config::{SnapshotConfig, SnapshotUsage},
         unpack_genesis_archive,
     },
@@ -19,9 +22,10 @@ use {
         utils::create_all_accounts_run_and_snapshot_dirs,
     },
     solana_genesis_utils::open_genesis_config,
-    solana_ledger::{bank_forks_utils, blockstore_processor::ProcessOptions},
     solana_pubkey::{Pubkey as SolanaPubkey, Pubkey},
-    solana_runtime::bank::Bank,
+    solana_runtime::{
+        bank::Bank, bank_forks::BankForks, runtime_config::RuntimeConfig, snapshot_bank_utils,
+    },
     std::{
         collections::HashSet,
         path::PathBuf,
@@ -153,11 +157,17 @@ impl SnapshotState {
         }
 
         let snapshots_directory = ledger_directory.join("snapshots");
-        if get_highest_full_snapshot_archive_info(&snapshots_directory).is_none() {
+        let Some(full_snapshot_archive) =
+            get_highest_full_snapshot_archive_info(&snapshots_directory)
+        else {
             return Err(Error::FailedToConsumeDatasource(format!(
                 "No loadable full snapshot archive found in {snapshots_directory:?}"
             )));
-        }
+        };
+        let incremental_snapshot_archive = get_highest_incremental_snapshot_archive_info(
+            &snapshots_directory,
+            full_snapshot_archive.slot(),
+        );
 
         let leftover = ledger_directory.join(WORK_DIRECTORY);
         if leftover.exists() {
@@ -230,34 +240,52 @@ impl SnapshotState {
             ..SnapshotConfig::default()
         };
 
-        let processing_settings = ProcessOptions {
-            accounts_db_config: accounts_db_settings,
-            ..Default::default()
-        };
+        std::fs::create_dir_all(&snapshot_settings.bank_snapshots_dir).map_err(|err| {
+            Error::FailedToConsumeDatasource(format!(
+                "Failed to create the bank snapshots directory: {err}"
+            ))
+        })?;
 
         #[cfg(unix)]
         raise_open_file_limit();
 
-        let (bank_forks, _snapshot_hashes) = bank_forks_utils::try_load_bank_forks_from_snapshot(
-            &genesis_config,
+        // The archive path of solana-ledger's `try_load_bank_forks_from_snapshot` with default
+        // `ProcessOptions`, called on solana-runtime directly: solana-ledger 4.4 builds only with
+        // Anza's RocksDB fork, which crates.io users can't get without a `[patch]`. The work
+        // directory is new, so there is no bank snapshot to start from and no run state to discard.
+        let debug_keys = None;
+        let leader_for_tests = None;
+        let limit_load_slot_count_from_snapshot = None;
+        let accounts_db_force_initial_clean = false;
+        let verify_index = false;
+        let accounts_update_notifier = None;
+        let bank = snapshot_bank_utils::bank_from_snapshot_archives(
             &account_run_directories,
+            &full_snapshot_archive,
+            incremental_snapshot_archive.as_ref(),
             &snapshot_settings,
-            &processing_settings,
-            None,
+            &genesis_config,
+            &RuntimeConfig::default(),
+            debug_keys,
+            leader_for_tests,
+            limit_load_slot_count_from_snapshot,
+            accounts_db_force_initial_clean,
+            verify_index,
+            accounts_db_settings,
+            accounts_update_notifier,
             Arc::new(AtomicBool::new(false)),
         )
         .map_err(|err| {
             Error::FailedToConsumeDatasource(format!(
-                "Failed to load bank forks from snapshot: {err}"
-            ))
-        })?
-        .ok_or_else(|| {
-            Error::FailedToConsumeDatasource(format!(
-                "No loadable full snapshot archive found in {snapshots_directory:?}"
+                "Failed to load bank from snapshot archive {:?} (incremental: {:?}): {err}",
+                full_snapshot_archive.path(),
+                incremental_snapshot_archive
+                    .as_ref()
+                    .map(SnapshotArchiveInfoGetter::path),
             ))
         })?;
 
-        let bank = bank_forks
+        let bank = BankForks::new_rw_arc(bank)
             .read()
             .map_err(|_| {
                 Error::FailedToConsumeDatasource(

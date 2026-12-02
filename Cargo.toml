@@ -123,7 +123,6 @@ solana-entry = { version = "=4.4.2", features = ["agave-unstable-api"] }
 solana-genesis-utils = { version = "=4.4.2", features = ["agave-unstable-api"] }
 solana-hash = { version = "4.5.0", features = ["decode"] }
 solana-instruction = { version = "4.0.0", default-features = false }
-solana-ledger = { version = "=4.4.2", features = ["agave-unstable-api"] }
 solana-message = { version = "5.0.0", features = ["wincode"] }
 solana-program = { version = "4.0.0", features = ["borsh"] }
 solana-program-pack = "3.1.0"
@@ -229,9 +228,3 @@ uuid = { version = "1.18.1", features = ["serde", "v7"] }
 wincode = "0.6.1"
 xxhash-rust = { version = "0.8.19", features = ["xxh64"] }
 zstd = { version = "0.13.3", default-features = false }
-
-# solana-ledger 4.4.2 uses RocksDB APIs that exist only in Anza's fork; Agave
-# applies the same patch in its own workspace.
-[patch.crates-io]
-librocksdb-sys = { git = "https://github.com/anza-xyz/rust-rocksdb", rev = "4dba80dfe9434e595a971f5b2985ff9ba4fb31e7" }
-rocksdb = { git = "https://github.com/anza-xyz/rust-rocksdb", rev = "4dba80dfe9434e595a971f5b2985ff9ba4fb31e7" }
