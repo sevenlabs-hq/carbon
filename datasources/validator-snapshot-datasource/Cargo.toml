@@ -18,7 +18,6 @@ crate-type = ["rlib"]
 solana-account = { workspace = true }
 solana-accounts-db = { workspace = true }
 solana-genesis-utils = { workspace = true }
-solana-ledger = { workspace = true }
 solana-pubkey = { workspace = true }
 solana-runtime = { workspace = true }
 
@@ -33,3 +32,10 @@ reqwest = { version = "0.12.24", default-features = false, features = ["json", "
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 tokio-util = { workspace = true }
+
+[dev-dependencies]
+solana-hash = { workspace = true }
+solana-runtime = { workspace = true, features = ["dev-context-only-utils"] }
+
+bzip2 = "0.6.1"
+tar = "0.4.46"
