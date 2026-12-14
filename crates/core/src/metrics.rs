@@ -234,17 +234,30 @@ impl MetricsRegistry {
         &REGISTRY
     }
 
+    // Datasources register their metrics in `consume()`, so two datasources of
+    // the same kind register the same statics twice. The `register_*` functions
+    // skip a metric that is already registered, so each one is exported once.
     pub fn register_counter(&self, counter: &'static Counter) {
         let mut counters = self
             .counters
             .write()
             .expect("metrics counters lock poisoned");
-        counters.push(counter);
+        if !counters
+            .iter()
+            .any(|registered| std::ptr::eq(*registered, counter))
+        {
+            counters.push(counter);
+        }
     }
 
     pub fn register_gauge(&self, gauge: &'static Gauge) {
         let mut gauges = self.gauges.write().expect("metrics gauges lock poisoned");
-        gauges.push(gauge);
+        if !gauges
+            .iter()
+            .any(|registered| std::ptr::eq(*registered, gauge))
+        {
+            gauges.push(gauge);
+        }
     }
 
     pub fn register_histogram(&self, histogram: &'static Histogram) {
@@ -252,7 +265,12 @@ impl MetricsRegistry {
             .histograms
             .write()
             .expect("metrics histograms lock poisoned");
-        histograms.push(histogram);
+        if !histograms
+            .iter()
+            .any(|registered| std::ptr::eq(*registered, histogram))
+        {
+            histograms.push(histogram);
+        }
     }
 
     pub fn snapshot(&self) -> MetricsSnapshot {
@@ -302,5 +320,35 @@ pub trait MetricsExporter: Send + Sync {
 
     fn shutdown(&self) -> CarbonResult<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static COUNTER: Counter = Counter::new("test_counter", "");
+    static GAUGE: Gauge = Gauge::new("test_gauge", "");
+    static HISTOGRAM: LazyLock<Histogram> =
+        LazyLock::new(|| Histogram::new("test_histogram", "", vec![1.0]));
+
+    #[test]
+    fn registering_a_metric_twice_exports_it_once() {
+        let registry = MetricsRegistry {
+            counters: RwLock::new(Vec::new()),
+            gauges: RwLock::new(Vec::new()),
+            histograms: RwLock::new(Vec::new()),
+        };
+
+        for _ in 0..2 {
+            registry.register_counter(&COUNTER);
+            registry.register_gauge(&GAUGE);
+            registry.register_histogram(&HISTOGRAM);
+        }
+
+        let snapshot = registry.snapshot();
+        assert_eq!(snapshot.counters.len(), 1);
+        assert_eq!(snapshot.gauges.len(), 1);
+        assert_eq!(snapshot.histograms.len(), 1);
     }
 }
