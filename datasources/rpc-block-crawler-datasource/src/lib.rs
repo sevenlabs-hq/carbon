@@ -8,7 +8,18 @@ use {
         transformers::transaction_metadata_from_original_meta,
     },
     futures::StreamExt,
-    solana_client::{nonblocking::rpc_client::RpcClient, rpc_client::SerializableTransaction},
+    solana_client::{
+        client_error::{ClientError, ClientErrorKind},
+        nonblocking::rpc_client::RpcClient,
+        rpc_client::SerializableTransaction,
+        rpc_custom_error::{
+            JSON_RPC_SERVER_ERROR_BLOCK_NOT_AVAILABLE,
+            JSON_RPC_SERVER_ERROR_BLOCK_STATUS_NOT_AVAILABLE_YET,
+            JSON_RPC_SERVER_ERROR_LONG_TERM_STORAGE_SLOT_SKIPPED,
+            JSON_RPC_SERVER_ERROR_SLOT_SKIPPED,
+        },
+        rpc_request::RpcError,
+    },
     solana_commitment_config::CommitmentConfig,
     solana_hash::Hash,
     solana_transaction_status::UiConfirmedBlock,
@@ -27,6 +38,9 @@ use {
 const CHANNEL_BUFFER_SIZE: usize = 1000;
 const MAX_CONCURRENT_REQUESTS: usize = 10;
 const BLOCK_INTERVAL: Duration = Duration::from_millis(100);
+/// How long [`fetch_block`] retries a block the node does not have yet.
+const BLOCK_NOT_AVAILABLE_TIMEOUT: Duration = Duration::from_secs(30);
+const BLOCK_NOT_AVAILABLE_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 static BLOCKS_FETCH_TIMES_MILLIS: LazyLock<Histogram> = LazyLock::new(|| {
     Histogram::new(
@@ -239,32 +253,15 @@ fn block_fetcher(
                     let rpc_client = Arc::clone(&rpc_client);
 
                     async move {
-                        let start = Instant::now();
-                        match rpc_client.get_block_with_config(slot, block_config).await {
-                            Ok(block) => {
-                                let time_taken = start.elapsed().as_millis();
-                                BLOCKS_FETCH_TIMES_MILLIS.record(time_taken as f64);
-                                BLOCKS_FETCHED.inc();
-                                Some((slot, block))
-                            }
-                            Err(e) => {
-                                // https://support.quicknode.com/hc/en-us/articles/16459608696721-Solana-RPC-Error-Code-Reference
-                                // solana skippable errors
-                                // -32004, // Block not available for slot x
-                                // -32007, // Slot {} was skipped, or missing due to ledger jump to
-                                // recent snapshot -32009, // Slot
-                                // {} was skipped, or missing in long-term storage
-                                if e.to_string().contains("-32009")
-                                    || e.to_string().contains("-32004")
-                                    || e.to_string().contains("-32007")
-                                {
-                                    BLOCKS_SKIPPED.inc();
-                                } else {
-                                    log::error!("Error fetching block at slot {slot}: {e:?}");
-                                }
-                                None
-                            }
-                        }
+                        fetch_block(
+                            &rpc_client,
+                            slot,
+                            block_config,
+                            BLOCK_NOT_AVAILABLE_RETRY_DELAY,
+                            BLOCK_NOT_AVAILABLE_TIMEOUT,
+                        )
+                        .await
+                        .map(|block| (slot, block))
                     }
                 })
                 .buffer_unordered(max_concurrent_requests)
@@ -285,6 +282,67 @@ fn block_fetcher(
             _ = fetch_stream_task => {}
         }
     })
+}
+
+/// Fetches the block at `slot`. A node answers -32004 for a slot it has not
+/// confirmed yet, a skipped one included until it is rooted (then -32007), and
+/// -32014 while it is still writing the block's transaction statuses. Both are
+/// retried for `retry_timeout` before the slot is given up on.
+async fn fetch_block(
+    rpc_client: &RpcClient,
+    slot: u64,
+    block_config: RpcBlockConfig,
+    retry_delay: Duration,
+    retry_timeout: Duration,
+) -> Option<UiConfirmedBlock> {
+    let first_attempt = Instant::now();
+    loop {
+        let start = Instant::now();
+        match rpc_client.get_block_with_config(slot, block_config).await {
+            Ok(block) => {
+                let time_taken = start.elapsed().as_millis();
+                BLOCKS_FETCH_TIMES_MILLIS.record(time_taken as f64);
+                BLOCKS_FETCHED.inc();
+                return Some(block);
+            }
+            Err(e) => {
+                let code = rpc_error_code(&e);
+                if matches!(
+                    code,
+                    Some(
+                        JSON_RPC_SERVER_ERROR_BLOCK_NOT_AVAILABLE
+                            | JSON_RPC_SERVER_ERROR_BLOCK_STATUS_NOT_AVAILABLE_YET
+                    )
+                ) && first_attempt.elapsed() < retry_timeout
+                {
+                    tokio::time::sleep(retry_delay).await;
+                    continue;
+                }
+
+                // https://support.quicknode.com/hc/en-us/articles/16459608696721-Solana-RPC-Error-Code-Reference
+                if matches!(
+                    code,
+                    Some(
+                        JSON_RPC_SERVER_ERROR_BLOCK_NOT_AVAILABLE
+                            | JSON_RPC_SERVER_ERROR_SLOT_SKIPPED
+                            | JSON_RPC_SERVER_ERROR_LONG_TERM_STORAGE_SLOT_SKIPPED
+                    )
+                ) {
+                    BLOCKS_SKIPPED.inc();
+                } else {
+                    log::error!("Error fetching block at slot {slot}: {e:?}");
+                }
+                return None;
+            }
+        }
+    }
+}
+
+fn rpc_error_code(error: &ClientError) -> Option<i64> {
+    match error.kind() {
+        ClientErrorKind::RpcError(RpcError::RpcResponseError { code, .. }) => Some(*code),
+        _ => None,
+    }
 }
 
 /// Process the block and send the transactions to the sender
@@ -370,7 +428,129 @@ fn task_processor(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use {
+        super::*,
+        solana_client::{
+            rpc_client::RpcClientConfig,
+            rpc_request::{RpcRequest, RpcResponseErrorData},
+            rpc_sender::{RpcSender, RpcTransportStats},
+        },
+        std::{
+            collections::VecDeque,
+            sync::{
+                atomic::{AtomicUsize, Ordering},
+                Mutex,
+            },
+        },
+    };
+
+    /// Answers each `getBlock` with the next scripted block or error code.
+    struct ScriptedSender {
+        responses: Mutex<VecDeque<Result<UiConfirmedBlock, i64>>>,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl RpcSender for ScriptedSender {
+        async fn send(
+            &self,
+            _request: RpcRequest,
+            _params: serde_json::Value,
+        ) -> Result<serde_json::Value, ClientError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let mut responses = self.responses.lock().unwrap();
+            // The last response repeats.
+            let response = match responses.len() {
+                1 => responses.front().cloned(),
+                _ => responses.pop_front(),
+            };
+            match response.expect("no scripted response") {
+                Ok(block) => Ok(serde_json::to_value(block).unwrap()),
+                Err(code) => Err(ClientErrorKind::RpcError(RpcError::RpcResponseError {
+                    code,
+                    message: String::new(),
+                    data: RpcResponseErrorData::Empty,
+                })
+                .into()),
+            }
+        }
+
+        fn get_transport_stats(&self) -> RpcTransportStats {
+            RpcTransportStats::default()
+        }
+
+        fn url(&self) -> String {
+            "scripted".to_string()
+        }
+    }
+
+    fn scripted_client(
+        responses: Vec<Result<UiConfirmedBlock, i64>>,
+    ) -> (RpcClient, Arc<AtomicUsize>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let sender = ScriptedSender {
+            responses: Mutex::new(responses.into()),
+            calls: calls.clone(),
+        };
+        let client = RpcClient::new_sender(
+            sender,
+            RpcClientConfig::with_commitment(CommitmentConfig::confirmed()),
+        );
+        (client, calls)
+    }
+
+    fn block() -> UiConfirmedBlock {
+        UiConfirmedBlock {
+            previous_blockhash: String::new(),
+            blockhash: "11111111111111111111111111111111".to_string(),
+            parent_slot: 9,
+            transactions: Some(Vec::new()),
+            signatures: None,
+            rewards: None,
+            num_reward_partitions: None,
+            block_time: None,
+            block_height: None,
+        }
+    }
+
+    async fn fetch(client: &RpcClient, retry_timeout: Duration) -> Option<UiConfirmedBlock> {
+        fetch_block(
+            client,
+            10,
+            RpcBlockConfig::default(),
+            Duration::from_millis(1),
+            retry_timeout,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn fetch_block_retries_a_block_that_is_not_available_yet() {
+        let (client, calls) = scripted_client(vec![
+            Err(JSON_RPC_SERVER_ERROR_BLOCK_NOT_AVAILABLE),
+            Err(JSON_RPC_SERVER_ERROR_BLOCK_STATUS_NOT_AVAILABLE_YET),
+            Ok(block()),
+        ]);
+
+        assert_eq!(fetch(&client, Duration::from_secs(5)).await, Some(block()));
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn fetch_block_does_not_retry_a_skipped_slot() {
+        let (client, calls) = scripted_client(vec![Err(JSON_RPC_SERVER_ERROR_SLOT_SKIPPED)]);
+
+        assert_eq!(fetch(&client, Duration::from_secs(5)).await, None);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn fetch_block_gives_up_on_a_block_that_never_becomes_available() {
+        let (client, calls) = scripted_client(vec![Err(JSON_RPC_SERVER_ERROR_BLOCK_NOT_AVAILABLE)]);
+
+        assert_eq!(fetch(&client, Duration::from_millis(200)).await, None);
+        assert!(calls.load(Ordering::SeqCst) > 1);
+    }
 
     #[tokio::test]
     async fn test_block_fetcher_with_end_slot() {

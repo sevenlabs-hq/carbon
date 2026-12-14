@@ -28,3 +28,6 @@ futures = { workspace = true }
 log = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 tokio-util = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
