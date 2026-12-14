@@ -144,6 +144,15 @@ unsigned_small!(U8, u8, i16, "INT2", "_INT2");
 unsigned_small!(U16, u16, i32, "INT4", "_INT4");
 unsigned_small!(U32, u32, i64, "INT8", "_INT8");
 
+/// Returns the digits of an integer NUMERIC, or `None` if it has a fraction.
+///
+/// Postgres drops the trailing zero base-10000 digits of a NUMERIC, so 10^18
+/// is decoded with a negative scale and `BigDecimal` prints it as "100e+16".
+/// Rescaling to 0 gives plain digits.
+fn numeric_integer_digits(bd: &BigDecimal) -> Option<String> {
+    bd.is_integer().then(|| bd.with_scale(0).to_string())
+}
+
 macro_rules! big_unsigned {
     ($name:ident, $src:ty, $prec:literal) => {
         #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -199,14 +208,16 @@ macro_rules! big_unsigned {
             fn decode(
                 value: sqlx::postgres::PgValueRef<'r>,
             ) -> Result<Self, sqlx::error::BoxDynError> {
-                // Decode NUMERIC via BigDecimal, expect integer (dscale == 0)
+                // Decode NUMERIC via BigDecimal; it must have no fractional part
                 let bd: BigDecimal = <BigDecimal as Decode<'r, Postgres>>::decode(value)?;
-                let s = bd.to_string();
-                if s.contains('.') || s.contains('-') {
-                    return Err(Box::new(crate::error::Error::Custom(
-                        "invalid sign/scale for unsigned integer".to_string(),
-                    )));
-                }
+                let s = match numeric_integer_digits(&bd) {
+                    Some(s) if !s.starts_with('-') => s,
+                    _ => {
+                        return Err(Box::new(crate::error::Error::Custom(
+                            "invalid sign/scale for unsigned integer".to_string(),
+                        )))
+                    }
+                };
                 match s.parse::<u128>() {
                     Ok(v) if v <= (<$src>::MAX as u128) => Ok(Self(v as $src)),
                     Ok(_) => Err(Box::new(crate::error::Error::Custom(
@@ -291,19 +302,55 @@ impl Encode<'_, Postgres> for I128 {
 }
 impl Decode<'_, Postgres> for I128 {
     fn decode(value: sqlx::postgres::PgValueRef<'_>) -> Result<Self, sqlx::error::BoxDynError> {
-        // Decode via BigDecimal and parse as i128 (require integer scale)
+        // Decode via BigDecimal and parse as i128 (no fractional part)
         let bd: BigDecimal = <BigDecimal as Decode<'_, Postgres>>::decode(value)?;
-        let s = bd.to_string();
-        if s.contains('.') {
+        let Some(s) = numeric_integer_digits(&bd) else {
             return Err(Box::new(crate::error::Error::Custom(
                 "invalid scale for i128".to_string(),
             )));
-        }
+        };
         match s.parse::<i128>() {
             Ok(v) => Ok(Self(v)),
             Err(_) => Err(Box::new(crate::error::Error::Custom(
                 "invalid numeric string".to_string(),
             ))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {super::*, bigdecimal::num_bigint::BigInt};
+
+    #[test]
+    fn numeric_integer_digits_reads_values_that_end_in_zeros() {
+        // How sqlx decodes 10^18: Postgres drops the zero digits at the end.
+        let value = BigDecimal::new(BigInt::from(100), -16);
+        assert_eq!(
+            numeric_integer_digits(&value).as_deref(),
+            Some("1000000000000000000")
+        );
+
+        let value = BigDecimal::new(BigInt::from(-100), -16);
+        assert_eq!(
+            numeric_integer_digits(&value).as_deref(),
+            Some("-1000000000000000000")
+        );
+    }
+
+    #[test]
+    fn numeric_integer_digits_reads_plain_integers() {
+        for (value, digits) in [("0", "0"), ("123", "123"), ("5.00", "5")] {
+            let value = BigDecimal::from_str(value).unwrap();
+            assert_eq!(numeric_integer_digits(&value).as_deref(), Some(digits));
+        }
+    }
+
+    #[test]
+    fn numeric_integer_digits_rejects_a_fraction() {
+        for value in ["1.5", "-1.5"] {
+            let value = BigDecimal::from_str(value).unwrap();
+            assert_eq!(numeric_integer_digits(&value), None);
         }
     }
 }
