@@ -75,6 +75,8 @@ fn register_block_subscribe_metrics() {
 
 #[derive(Debug, Clone)]
 pub struct Filters {
+    /// With `MentionsAccountOrProgram`, transaction updates have no `index`,
+    /// because the node sends only the matching transactions of each block.
     pub block_filter: RpcBlockSubscribeFilter,
     pub block_subscribe_config: Option<RpcBlockSubscribeConfig>,
 }
@@ -88,6 +90,19 @@ impl Filters {
             block_filter,
             block_subscribe_config,
         }
+    }
+}
+
+/// Index of a transaction in its block, given its `position` in the block
+/// update.
+///
+/// With `MentionsAccountOrProgram`, the node drops the other transactions
+/// before sending the block, so the position is not the block index and the
+/// index is unknown.
+fn transaction_index(block_filter: &RpcBlockSubscribeFilter, position: usize) -> Option<u64> {
+    match block_filter {
+        RpcBlockSubscribeFilter::All => Some(position as u64),
+        RpcBlockSubscribeFilter::MentionsAccountOrProgram(_) => None,
     }
 }
 
@@ -174,6 +189,7 @@ impl Datasource for RpcBlockSubscribe {
             };
 
             let filters = self.filters.clone();
+            let block_filter = filters.block_filter.clone();
             let sender_clone = sender.clone();
             let id_for_loop = id.clone();
 
@@ -315,7 +331,7 @@ impl Datasource for RpcBlockSubscribe {
                                                 meta: meta_needed,
                                                 is_vote: false,
                                                 slot,
-                                                index: Some(tx_index as u64),
+                                                index: transaction_index(&block_filter, tx_index),
                                                 block_time: block.block_time,
                                                 block_hash,
                                                 bank_id: None,
@@ -352,5 +368,24 @@ impl Datasource for RpcBlockSubscribe {
 
     fn update_types(&self) -> Vec<UpdateType> {
         vec![UpdateType::Transaction, UpdateType::BlockDetails]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transaction_index_is_the_position_when_the_block_is_not_filtered() {
+        assert_eq!(transaction_index(&RpcBlockSubscribeFilter::All, 3), Some(3));
+    }
+
+    #[test]
+    fn transaction_index_is_unknown_when_the_node_filters_the_block() {
+        let filter = RpcBlockSubscribeFilter::MentionsAccountOrProgram(
+            "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA".to_string(),
+        );
+        assert_eq!(transaction_index(&filter, 0), None);
+        assert_eq!(transaction_index(&filter, 3), None);
     }
 }
