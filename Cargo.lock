@@ -2333,6 +2333,7 @@ dependencies = [
  "carbon-core",
  "futures",
  "log",
+ "serde_json",
  "solana-client",
  "solana-commitment-config",
  "solana-hash",
