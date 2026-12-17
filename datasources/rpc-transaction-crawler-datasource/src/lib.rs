@@ -234,6 +234,11 @@ impl Datasource for RpcTransactionCrawler {
                 .unwrap_or(1000),
         );
 
+        // Internal token so we can stop the upstream stages when the last one
+        // exits, without cancelling the pipeline-wide token. It is a child
+        // token, so a pipeline cancellation still propagates to every stage.
+        let internal_token = cancellation_token.child_token();
+
         let signature_fetcher = signature_fetcher(
             rpc_client.clone(),
             account,
@@ -241,7 +246,7 @@ impl Datasource for RpcTransactionCrawler {
             signature_sender,
             filters.clone(),
             commitment,
-            cancellation_token.clone(),
+            internal_token.clone(),
         );
 
         let transaction_fetcher = transaction_fetcher(
@@ -250,7 +255,7 @@ impl Datasource for RpcTransactionCrawler {
             transaction_sender,
             self.connection_config.clone(),
             commitment,
-            cancellation_token.clone(),
+            internal_token.clone(),
         );
 
         let task_processor = task_processor(
@@ -258,17 +263,27 @@ impl Datasource for RpcTransactionCrawler {
             sender,
             id,
             filters,
-            cancellation_token.clone(),
+            internal_token.clone(),
             self.connection_config.clone(),
         );
 
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = signature_fetcher => {},
-                _ = transaction_fetcher => {},
-                _ = task_processor => {},
-            }
-        });
+        // The three stages form a chain:
+        //   signature_fetcher -> transaction_fetcher -> task_processor
+        // `consume` owns the whole lifetime of the datasource. Wait for the
+        // last stage first: if it exits, stop the upstream stages and wait for
+        // them. If an upstream stage exits on its own, the channels close and
+        // the cascade ends the downstream stages naturally.
+        let process_result = task_processor.await;
+        internal_token.cancel();
+        let fetch_result = transaction_fetcher.await;
+        let signature_result = signature_fetcher.await;
+
+        let join_error = |e: tokio::task::JoinError| {
+            carbon_core::error::Error::FailedToConsumeDatasource(e.to_string())
+        };
+        process_result.map_err(join_error)??;
+        fetch_result.map_err(join_error)??;
+        signature_result.map_err(join_error)??;
 
         Ok(())
     }
@@ -287,7 +302,7 @@ fn signature_fetcher(
     filters: Filters,
     commitment: Option<CommitmentConfig>,
     cancellation_token: CancellationToken,
-) -> JoinHandle<()> {
+) -> JoinHandle<CarbonResult<()>> {
     let rpc_client = Arc::clone(&rpc_client);
     let filters = filters.clone();
     let signature_sender = signature_sender.clone();
@@ -302,7 +317,7 @@ fn signature_fetcher(
                     log::info!("Cancelling RPC Crawler signature fetcher...");
                     break;
                 }
-                _ = async {
+                result = async {
                     let mut retries = 0;
                     let mut backoff = connection_config.retry_config.initial_backoff_ms;
 
@@ -358,8 +373,19 @@ fn signature_fetcher(
                                     };
 
                                     if let Err(e) = signature_sender.send(signature).await {
-                                        log::error!("Failed to send signature: {e:?}");
-                                        break;
+                                        // A closed channel during shutdown is not a
+                                        // failure, so stop cleanly.
+                                        if cancellation_token.is_cancelled() {
+                                            return Ok(());
+                                        }
+                                        log::warn!(
+                                            "Stopping signature fetcher, consumer is gone: {e:?}"
+                                        );
+                                        return Err(
+                                            carbon_core::error::Error::FailedToConsumeDatasource(
+                                                e.to_string(),
+                                            ),
+                                        );
                                     }
                                 }
 
@@ -394,9 +420,13 @@ fn signature_fetcher(
                             }
                         }
                     }
-                } => {}
+
+                    Ok(())
+                } => result?,
             }
         }
+
+        Ok(())
     })
 }
 
@@ -407,7 +437,7 @@ fn transaction_fetcher(
     connection_config: ConnectionConfig,
     commitment: Option<CommitmentConfig>,
     cancellation_token: CancellationToken,
-) -> JoinHandle<()> {
+) -> JoinHandle<CarbonResult<()>> {
     let rpc_client = Arc::clone(&rpc_client);
     let transaction_sender = transaction_sender.clone();
     let mut signature_receiver = signature_receiver;
@@ -420,76 +450,83 @@ fn transaction_fetcher(
                 }
             };
 
-            fetch_stream
-                .map(|signature| {
-                    let connection_config = connection_config.clone();
-                    let rpc_client = Arc::clone(&rpc_client);
-                    async move {
-                        let start = Instant::now();
-                        let mut retries = 0;
-                        let mut backoff = connection_config.retry_config.initial_backoff_ms;
+            let mut fetch_stream = Box::pin(
+                fetch_stream
+                    .map(|signature| {
+                        let connection_config = connection_config.clone();
+                        let rpc_client = Arc::clone(&rpc_client);
+                        async move {
+                            let start = Instant::now();
+                            let mut retries = 0;
+                            let mut backoff = connection_config.retry_config.initial_backoff_ms;
 
-                        loop {
-                            match rpc_client.get_transaction_with_config(
-                                &signature,
-                                RpcTransactionConfig {
-                                    encoding: Some(UiTransactionEncoding::Base64),
-                                    commitment: Some(
-                                        commitment.unwrap_or(CommitmentConfig::confirmed()),
-                                    ),
-                                    max_supported_transaction_version: Some(1),
-                                    min_context_slot: None,
-                                },
-                            ).await {
-                                Ok(tx) => {
-                                    let time_taken = start.elapsed().as_millis();
-                                    TRANSACTION_FETCH_TIMES_MILLIS.record(time_taken as f64);
-                                    return Some((signature, tx));
-                                }
-                                Err(e) => {
-                                    if retries >= connection_config.retry_config.max_retries {
-                                        log::error!("Failed to fetch transaction {signature} after {retries} retries: {e:?}");
-                                        return None;
+                            loop {
+                                match rpc_client.get_transaction_with_config(
+                                    &signature,
+                                    RpcTransactionConfig {
+                                        encoding: Some(UiTransactionEncoding::Base64),
+                                        commitment: Some(
+                                            commitment.unwrap_or(CommitmentConfig::confirmed()),
+                                        ),
+                                        max_supported_transaction_version: Some(1),
+                                        min_context_slot: None,
+                                    },
+                                ).await {
+                                    Ok(tx) => {
+                                        let time_taken = start.elapsed().as_millis();
+                                        TRANSACTION_FETCH_TIMES_MILLIS.record(time_taken as f64);
+                                        return Some((signature, tx));
                                     }
+                                    Err(e) => {
+                                        if retries >= connection_config.retry_config.max_retries {
+                                            log::error!("Failed to fetch transaction {signature} after {retries} retries: {e:?}");
+                                            return None;
+                                        }
 
-                                    log::warn!(
-                                        "Failed to fetch transaction {} (attempt {}/{}), retrying in {}ms: {:?}",
-                                        signature,
-                                        retries + 1,
-                                        connection_config.retry_config.max_retries,
-                                        backoff,
-                                        e
-                                    );
+                                        log::warn!(
+                                            "Failed to fetch transaction {} (attempt {}/{}), retrying in {}ms: {:?}",
+                                            signature,
+                                            retries + 1,
+                                            connection_config.retry_config.max_retries,
+                                            backoff,
+                                            e
+                                        );
 
-                                    tokio::time::sleep(Duration::from_millis(backoff)).await;
-                                    retries += 1;
-                                    backoff = (backoff as f64 * connection_config.retry_config.backoff_multiplier) as u64;
-                                    backoff = backoff.min(connection_config.retry_config.max_backoff_ms);
+                                        tokio::time::sleep(Duration::from_millis(backoff)).await;
+                                        retries += 1;
+                                        backoff = (backoff as f64 * connection_config.retry_config.backoff_multiplier) as u64;
+                                        backoff = backoff.min(connection_config.retry_config.max_backoff_ms);
+                                    }
                                 }
                             }
                         }
+                    })
+                    .buffer_unordered(connection_config.max_concurrent_requests),
+            );
+
+            while let Some(result) = fetch_stream.next().await {
+                TRANSACTIONS_FETCHED.inc();
+                if let Some((signature, fetched_transaction)) = result {
+                    if let Err(e) = transaction_sender
+                        .send((signature, fetched_transaction))
+                        .await
+                    {
+                        // The next stage is gone; stop fetching transactions.
+                        log::warn!("Stopping transaction fetcher, consumer is gone: {e:?}");
+                        break;
                     }
-                })
-                .buffer_unordered(connection_config.max_concurrent_requests)
-                .for_each(|result| async {
-                    TRANSACTIONS_FETCHED.inc();
-                    if let Some((signature, fetched_transaction)) = result {
-                        if let Err(e) = transaction_sender
-                            .send((signature, fetched_transaction))
-                            .await
-                        {
-                            log::error!("Failed to send transaction: {e:?}");
-                        }
-                    }
-                })
-                .await;
+                }
+            }
+
+            Ok(())
         };
 
         tokio::select! {
             _ = cancellation_token.cancelled() => {
                 log::info!("Cancelling RPC Crawler transaction fetcher...");
+                Ok(())
             }
-            _ = fetch_stream_task => {}
+            result = fetch_stream_task => result,
         }
     })
 }
@@ -501,7 +538,7 @@ fn task_processor(
     filters: Filters,
     cancellation_token: CancellationToken,
     connection_config: ConnectionConfig,
-) -> JoinHandle<()> {
+) -> JoinHandle<CarbonResult<()>> {
     let mut transaction_receiver = transaction_receiver;
     let sender = sender.clone();
     let id_for_loop = id.clone();
@@ -513,7 +550,14 @@ fn task_processor(
                     log::info!("Cancelling RPC Crawler task processor...");
                     break;
                 }
-                Some((signature, fetched_transaction)) = transaction_receiver.recv() => {
+                maybe_transaction = transaction_receiver.recv() => {
+                    // `None` means upstream closed the channel and nothing is
+                    // left to process, so this stage is done. Using a pattern
+                    // here (`Some(..) =`) would silently disable the branch and
+                    // leave this stage waiting for cancellation forever.
+                    let Some((signature, fetched_transaction)) = maybe_transaction else {
+                        break;
+                    };
                     let start = Instant::now();
                     let transaction = fetched_transaction.transaction;
 
@@ -592,19 +636,47 @@ fn task_processor(
                     TRANSACTION_PROCESS_TIME_MILLIS.record(start.elapsed().as_millis() as f64);
 
                     if connection_config.blocking_send {
-                        if let Err(e) = sender.send((update.clone(), id_for_loop.clone())).await {
-                            log::warn!("Failed to send update: {e:?}");
-                            continue;
+                        // Race the send against cancellation so a stalled
+                        // pipeline cannot block shutdown forever.
+                        let send_result = tokio::select! {
+                            _ = cancellation_token.cancelled() => {
+                                log::info!("Cancelling RPC Crawler task processor while sending...");
+                                return Ok(());
+                            }
+                            result = sender.send((update.clone(), id_for_loop.clone())) => result,
+                        };
+
+                        if let Err(e) = send_result {
+                            log::error!("Failed to send update: {e:?}");
+                            return Err(
+                                carbon_core::error::Error::FailedToConsumeDatasource(
+                                    e.to_string(),
+                                ),
+                            );
                         }
-                    }
-                    if !connection_config.blocking_send {
-                        if let Err(e) = sender.try_send((update.clone(), id_for_loop.clone())) {
-                            log::warn!("Failed to send update: {e:?}");
-                            continue;
+                    } else {
+                        match sender.try_send((update.clone(), id_for_loop.clone())) {
+                            Ok(()) => {}
+                            // Dropping an update is the configured behaviour of
+                            // the non-blocking mode, so keep going.
+                            Err(mpsc::error::TrySendError::Full(_)) => {
+                                log::warn!("Dropping update: pipeline channel is full");
+                            }
+                            // A closed pipeline channel is a real failure.
+                            Err(mpsc::error::TrySendError::Closed(_)) => {
+                                log::error!("Failed to send update: pipeline channel closed");
+                                return Err(
+                                    carbon_core::error::Error::FailedToConsumeDatasource(
+                                        "pipeline channel closed".to_string(),
+                                    ),
+                                );
+                            }
                         }
                     }
                 }
             }
         }
+
+        Ok(())
     })
 }

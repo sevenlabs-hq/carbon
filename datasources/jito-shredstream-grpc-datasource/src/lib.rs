@@ -76,11 +76,11 @@ impl Datasource for JitoShredstreamGrpcClient {
             .await
             .map_err(|err| carbon_core::error::Error::FailedToConsumeDatasource(err.to_string()))?;
 
-        tokio::spawn(async move {
+        async move {
             let result = tokio::select! {
                 _ = cancellation_token.cancelled() => {
                     log::info!("Cancelling Jito Shreadstream gRPC subscription.");
-                    return;
+                    return Ok(());
                 }
 
                 result = client.subscribe_entries(SubscribeEntriesRequest {}) =>
@@ -91,7 +91,7 @@ impl Datasource for JitoShredstreamGrpcClient {
                 Ok(r) => r.into_inner(),
                 Err(e) => {
                     log::error!("Failed to subscribe: {e:?}");
-                    return;
+                    return Err(carbon_core::error::Error::FailedToConsumeDatasource(e.to_string()));
                 }
             };
 
@@ -178,10 +178,14 @@ impl Datasource for JitoShredstreamGrpcClient {
                 .await
             {
                 log::error!("Grpc stream error: {e:?}");
+                return Err(carbon_core::error::Error::FailedToConsumeDatasource(
+                    e.to_string(),
+                ));
             }
-        });
 
-        Ok(())
+            Ok(())
+        }
+        .await
     }
 
     fn update_types(&self) -> Vec<UpdateType> {

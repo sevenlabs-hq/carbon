@@ -150,6 +150,11 @@ impl Datasource for RpcBlockCrawler {
         ));
         let (block_sender, block_receiver) = mpsc::channel(self.channel_buffer_size);
 
+        // Internal token so we can stop the producer when the consumer exits
+        // without cancelling the pipeline-wide token. It is a child token, so
+        // a pipeline cancellation still propagates to both tasks.
+        let internal_token = cancellation_token.child_token();
+
         let block_fetcher = block_fetcher(
             rpc_client,
             self.start_slot,
@@ -158,17 +163,37 @@ impl Datasource for RpcBlockCrawler {
             self.block_config,
             block_sender,
             self.max_concurrent_requests,
-            cancellation_token.clone(),
+            internal_token.clone(),
         );
 
-        let task_processor = task_processor(block_receiver, sender, id, cancellation_token.clone());
+        let task_processor = task_processor(block_receiver, sender, id, internal_token.clone());
 
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = block_fetcher => {},
-                _ = task_processor => {},
+        // `consume` owns the whole lifetime of the datasource: wait for both
+        // tasks and surface their results instead of detaching them.
+        match futures::future::select(block_fetcher, task_processor).await {
+            futures::future::Either::Left((fetch_result, remaining_processor)) => {
+                // The producer finished; let the consumer drain the channel.
+                let process_result = remaining_processor.await;
+                fetch_result.map_err(|e| {
+                    carbon_core::error::Error::FailedToConsumeDatasource(e.to_string())
+                })??;
+                process_result.map_err(|e| {
+                    carbon_core::error::Error::FailedToConsumeDatasource(e.to_string())
+                })??;
             }
-        });
+            futures::future::Either::Right((process_result, remaining_fetcher)) => {
+                // The consumer finished; stop the producer so it does not keep
+                // hitting the RPC node with nowhere to deliver.
+                internal_token.cancel();
+                let fetch_result = remaining_fetcher.await;
+                process_result.map_err(|e| {
+                    carbon_core::error::Error::FailedToConsumeDatasource(e.to_string())
+                })??;
+                fetch_result.map_err(|e| {
+                    carbon_core::error::Error::FailedToConsumeDatasource(e.to_string())
+                })??;
+            }
+        }
 
         Ok(())
     }
@@ -188,7 +213,7 @@ fn block_fetcher(
     block_sender: Sender<(u64, UiConfirmedBlock)>,
     max_concurrent_requests: usize,
     cancellation_token: CancellationToken,
-) -> JoinHandle<()> {
+) -> JoinHandle<CarbonResult<()>> {
     let rpc_client_clone = rpc_client.clone();
     tokio::spawn(async move {
         let fetch_stream_task = async {
@@ -234,55 +259,63 @@ fn block_fetcher(
                 }
             };
 
-            fetch_stream
-                .map(|slot| {
-                    let rpc_client = Arc::clone(&rpc_client);
+            let mut fetch_stream = Box::pin(
+                fetch_stream
+                    .map(|slot| {
+                        let rpc_client = Arc::clone(&rpc_client);
 
-                    async move {
-                        let start = Instant::now();
-                        match rpc_client.get_block_with_config(slot, block_config).await {
-                            Ok(block) => {
-                                let time_taken = start.elapsed().as_millis();
-                                BLOCKS_FETCH_TIMES_MILLIS.record(time_taken as f64);
-                                BLOCKS_FETCHED.inc();
-                                Some((slot, block))
-                            }
-                            Err(e) => {
-                                // https://support.quicknode.com/hc/en-us/articles/16459608696721-Solana-RPC-Error-Code-Reference
-                                // solana skippable errors
-                                // -32004, // Block not available for slot x
-                                // -32007, // Slot {} was skipped, or missing due to ledger jump to
-                                // recent snapshot -32009, // Slot
-                                // {} was skipped, or missing in long-term storage
-                                if e.to_string().contains("-32009")
-                                    || e.to_string().contains("-32004")
-                                    || e.to_string().contains("-32007")
-                                {
-                                    BLOCKS_SKIPPED.inc();
-                                } else {
-                                    log::error!("Error fetching block at slot {slot}: {e:?}");
+                        async move {
+                            let start = Instant::now();
+                            match rpc_client.get_block_with_config(slot, block_config).await {
+                                Ok(block) => {
+                                    let time_taken = start.elapsed().as_millis();
+                                    BLOCKS_FETCH_TIMES_MILLIS.record(time_taken as f64);
+                                    BLOCKS_FETCHED.inc();
+                                    Some((slot, block))
                                 }
-                                None
+                                Err(e) => {
+                                    // https://support.quicknode.com/hc/en-us/articles/16459608696721-Solana-RPC-Error-Code-Reference
+                                    // solana skippable errors
+                                    // -32004, // Block not available for slot x
+                                    // -32007, // Slot {} was skipped, or missing due to ledger jump to
+                                    // recent snapshot -32009, // Slot
+                                    // {} was skipped, or missing in long-term storage
+                                    if e.to_string().contains("-32009")
+                                        || e.to_string().contains("-32004")
+                                        || e.to_string().contains("-32007")
+                                    {
+                                        BLOCKS_SKIPPED.inc();
+                                    } else {
+                                        log::error!("Error fetching block at slot {slot}: {e:?}");
+                                    }
+                                    None
+                                }
                             }
                         }
+                    })
+                    .buffer_unordered(max_concurrent_requests),
+            );
+
+            while let Some(result) = fetch_stream.next().await {
+                if let Some((slot, block)) = result {
+                    if let Err(e) = block_sender.send((slot, block)).await {
+                        // The consumer is gone; stop fetching instead of
+                        // hammering the RPC node with nowhere to deliver.
+                        log::warn!("Stopping block fetcher, consumer is gone: {e:?}");
+                        break;
                     }
-                })
-                .buffer_unordered(max_concurrent_requests)
-                .for_each(|result| async {
-                    if let Some((slot, block)) = result {
-                        if let Err(e) = block_sender.send((slot, block)).await {
-                            log::error!("Failed to send block: {e:?}");
-                        }
-                    }
-                })
-                .await;
+                }
+            }
+
+            Ok(())
         };
 
         tokio::select! {
             _ = cancellation_token.cancelled() => {
                 log::info!("Cancelling RPC Crawler block fetcher...");
+                Ok(())
             }
-            _ = fetch_stream_task => {}
+            result = fetch_stream_task => result,
         }
     })
 }
@@ -293,7 +326,7 @@ fn task_processor(
     sender: Sender<(Update, DatasourceId)>,
     id: DatasourceId,
     cancellation_token: CancellationToken,
-) -> JoinHandle<()> {
+) -> JoinHandle<CarbonResult<()>> {
     let mut block_receiver = block_receiver;
     let sender = sender.clone();
     let id_for_loop = id.clone();
@@ -350,9 +383,23 @@ fn task_processor(
                                 TRANSACTION_PROCESS_TIME_NANOS.record(start_time.elapsed().as_nanos() as f64);
                                 TRANSACTIONS_PROCESSED.inc();
 
-                                if let Err(err) = sender.send((update, id_for_loop.clone())).await {
+                                // Race the send against cancellation so a stalled
+                                // pipeline cannot block shutdown forever.
+                                let send_result = tokio::select! {
+                                    _ = cancellation_token.cancelled() => {
+                                        log::info!("Cancelling RPC Crawler task processor while sending...");
+                                        return Ok(());
+                                    }
+                                    result = sender.send((update, id_for_loop.clone())) => result,
+                                };
+
+                                if let Err(err) = send_result {
                                     log::error!("Error sending transaction update: {err:?}");
-                                    break;
+                                    return Err(
+                                        carbon_core::error::Error::FailedToConsumeDatasource(
+                                            err.to_string(),
+                                        ),
+                                    );
                                 }
                             }
                         }
@@ -365,6 +412,8 @@ fn task_processor(
                 }
             }}
         }
+
+        Ok(())
     })
 }
 
@@ -414,7 +463,10 @@ mod tests {
         });
 
         tokio::spawn(async move {
-            block_fetcher.await.expect("Block fetcher should not panic");
+            block_fetcher
+                .await
+                .expect("Block fetcher should not panic")
+                .expect("Block fetcher should not fail");
         });
 
         // Wait for both block_fetcher and receiver task to complete
@@ -495,7 +547,10 @@ mod tests {
         });
 
         tokio::spawn(async move {
-            block_fetcher.await.expect("Block fetcher should not panic");
+            block_fetcher
+                .await
+                .expect("Block fetcher should not panic")
+                .expect("Block fetcher should not fail");
         });
 
         // Wait for both block_fetcher and receiver task to complete
