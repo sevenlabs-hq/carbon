@@ -51,10 +51,14 @@ use {
     std::{
         convert::TryInto,
         sync::{Arc, LazyLock},
-        time::Instant,
+        time::{Duration, Instant},
     },
     tokio_util::sync::CancellationToken,
 };
+
+/// How long to wait for each datasource to stop after cancellation before
+/// aborting it during pipeline shutdown.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
 static UPDATES_RECEIVED: Counter = Counter::new(
     "carbon_updates_received_total",
@@ -307,17 +311,28 @@ impl Pipeline {
             }
         }
 
-        let datasources_ended = update_receiver.is_closed();
-        if datasources_ended {
-            tokio::task::yield_now().await;
-        }
+        // Always wait for every datasource task to stop. Previously unfinished
+        // tasks were skipped here, which dropped their `JoinHandle` and
+        // detached them. Datasources now own their work and only return once it
+        // has stopped, so this is where their real lifetime is observed.
         datasource_cancellation_token.cancel();
+
         let mut first_error = None;
-        for task in datasource_tasks {
-            if !datasources_ended && !task.is_finished() {
-                continue;
-            }
-            let error = match task.await {
+        for mut task in datasource_tasks {
+            let result = match tokio::time::timeout(SHUTDOWN_GRACE, &mut task).await {
+                Ok(joined) => joined,
+                Err(_) => {
+                    // A datasource that ignores cancellation must not keep the
+                    // pipeline from shutting down, so abort it and make sure it
+                    // is joined rather than detached.
+                    log::warn!("datasource did not stop within {SHUTDOWN_GRACE:?}; aborting it");
+                    task.abort();
+                    let _ = task.await;
+                    continue;
+                }
+            };
+
+            let error = match result {
                 Ok(Ok(())) => continue,
                 Ok(Err(error)) => error,
                 Err(join_error) => Error::FailedToConsumeDatasource(join_error.to_string()),
