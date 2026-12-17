@@ -327,7 +327,7 @@ impl Datasource for YellowstoneGrpcGeyserClient {
         let disconnect_tx_clone = self.disconnect_notifier.clone();
         let stream_timeout = self.stream_timeout;
 
-        tokio::spawn(async move {
+        async move {
             let subscribe_request = SubscribeRequest {
                 slots: if slot_status_enabled {
                     HashMap::from([(
@@ -603,7 +603,7 @@ impl Datasource for YellowstoneGrpcGeyserClient {
                     }
                 }
             }
-        });
+        }.await;
 
         Ok(())
     }
