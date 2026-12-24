@@ -1,0 +1,33 @@
+{
+  "program_id": "62sN5ruWpmEssLxmfwgvEPpsE9oAcUAhJgtWeDdNahHP",
+  "accounts": [
+    {
+      "pubkey": "5WYq72bVdCvsM1xYCo1EofqJc9Xp5bsegAGgLm8N9nY2",
+      "is_signer": true,
+      "is_writable": true
+    },
+    {
+      "pubkey": "Ce2yYJYfMh6kTMotXEmiys8U8Sg33qWk7yAUnU5anbhE",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "5WYq72bVdCvsM1xYCo1EofqJc9Xp5bsegAGgLm8N9nY2",
+      "is_signer": true,
+      "is_writable": true
+    },
+    {
+      "pubkey": "HuFeVGpq8sMrPgfMzrzd6vm51sNAEH7p96kiSHmbiPPc",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "11111111111111111111111111111111",
+      "is_signer": false,
+      "is_writable": false
+    }
+  ],
+  "data": "13",
+  "slot": 483381293,
+  "signature": "3cHf1viMyubwsiCeCwxTX45f3ZWhHZSLUa3gBxqVktJKmzo6kXr6ePeoEGBvKLcf46Z9EbsEW6KhuxGumTWnnUyF"
+}

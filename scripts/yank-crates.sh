@@ -86,6 +86,8 @@ workspace_crates=(
     carbon-system-program-decoder
     carbon-token-2022-decoder
     carbon-token-program-decoder
+    carbon-toro-protocol-decoder
+    carbon-toro-protocol-live-decoder
     carbon-vertigo-decoder
     carbon-virtuals-decoder
     carbon-wavebreak-decoder
