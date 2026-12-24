@@ -1,0 +1,78 @@
+{
+  "program_id": "toroWtvp7DNVwSBp3RiYf3g8yydrmRUgmmvfHkwBbqG",
+  "accounts": [
+    {
+      "pubkey": "12Nqk2jyA3XNe3rPxAaLFixytmohnMrBfCsdwrCfWNm2",
+      "is_signer": true,
+      "is_writable": true
+    },
+    {
+      "pubkey": "54gbPDBLWzNP3bjFVfc43cMp4QNUeFVucUkwADDPZsDL",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "FYyD1er1MQAquZBfncbVbUcoQyrcucyMLrpMTQnUwwG4",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "68GF6dQP2hnf2KLPvAZTjKmebbvGSiJBrwhSjjcZLpRH",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "8a4SiXE5uuzxtdFjJfChLYo9wDSAFwMogyQ9vuFbj1xx",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "5Lxvvt93Y7uRao6qVmKwiJ9dLRqoF4sRQv6xp7An8t8n",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "is_signer": false,
+      "is_writable": false
+    },
+    {
+      "pubkey": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "is_signer": false,
+      "is_writable": false
+    },
+    {
+      "pubkey": "8diqkvr19woUoMWysMiQ2BX9orYtXw1dvJvgzxAc47ja",
+      "is_signer": false,
+      "is_writable": false
+    },
+    {
+      "pubkey": "toroWtvp7DNVwSBp3RiYf3g8yydrmRUgmmvfHkwBbqG",
+      "is_signer": false,
+      "is_writable": false
+    },
+    {
+      "pubkey": "5Lxvvt93Y7uRao6qVmKwiJ9dLRqoF4sRQv6xp7An8t8n",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "6ZZmwjwWbGWehAWwZVVe4eW5utW9kSoyegA5mtrkMWfZ",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "F4acaReF2MxSRVtkimBy3BbuyeECRjhLUzXLHAjEF6od",
+      "is_signer": false,
+      "is_writable": true
+    }
+  ],
+  "data": "0ba0252600000000000100000000000000",
+  "slot": 476026263,
+  "signature": "35rjBxBbFYaXyFUdyo2vDGq65VPX4wm8WaTLt8VzGMgMhcfxmzAX1uTL4KfULNKw7bv9VLHeZMu9c8hL99rtauSQ"
+}

@@ -2629,6 +2629,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "carbon-toro-protocol-decoder"
+version = "3.0.0"
+dependencies = [
+ "async-trait",
+ "borsh",
+ "carbon-core",
+ "carbon-test-utils",
+ "juniper",
+ "serde",
+ "serde_json",
+ "solana-account",
+ "solana-instruction 4.0.0",
+ "solana-pubkey 4.4.0",
+ "sqlx",
+ "sqlx_migrator",
+]
+
+[[package]]
+name = "carbon-toro-protocol-live-decoder"
+version = "3.0.0"
+dependencies = [
+ "async-trait",
+ "borsh",
+ "carbon-core",
+ "carbon-test-utils",
+ "juniper",
+ "serde",
+ "serde_json",
+ "solana-account",
+ "solana-instruction 4.0.0",
+ "solana-pubkey 4.4.0",
+ "sqlx",
+ "sqlx_migrator",
+]
+
+[[package]]
 name = "carbon-validator-snapshot-datasource"
 version = "3.0.0"
 dependencies = [

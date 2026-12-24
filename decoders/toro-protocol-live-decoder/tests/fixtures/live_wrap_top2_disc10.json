@@ -1,0 +1,88 @@
+{
+  "program_id": "62sN5ruWpmEssLxmfwgvEPpsE9oAcUAhJgtWeDdNahHP",
+  "accounts": [
+    {
+      "pubkey": "5WYq72bVdCvsM1xYCo1EofqJc9Xp5bsegAGgLm8N9nY2",
+      "is_signer": true,
+      "is_writable": true
+    },
+    {
+      "pubkey": "BGVjJcqdaGMJVZ1x8Ry4JqoF6bW2TQhtaJobZqKVVR1g",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "Ce2yYJYfMh6kTMotXEmiys8U8Sg33qWk7yAUnU5anbhE",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "Gmd2K22WVRjhMH7eFfAWNa2y782zKSgHcgd8Gd457Mzt",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "8sWLmrh7YcN2dQMk9T9zH6HrP6eCdTzEVa9qiTkEvCEd",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "HB7RVaatmtTagAxHE2D57qVu15x2saZp2ui55pba2ARP",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "Gv2ZvmAGjBWTwsgy8tCPhuF4RXCrCiunBvKauMLrFxG3",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "3Qj8KGjhGb7pH6Z36Njag1baTpFBVeNvymaPBgQShPis",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "is_signer": false,
+      "is_writable": false
+    },
+    {
+      "pubkey": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "is_signer": false,
+      "is_writable": false
+    },
+    {
+      "pubkey": "11111111111111111111111111111111",
+      "is_signer": false,
+      "is_writable": false
+    },
+    {
+      "pubkey": "AGsiiPxiAAmabCGiwJHEZu2F9weoXWjtXRJotibsJBV4",
+      "is_signer": false,
+      "is_writable": false
+    },
+    {
+      "pubkey": "62sN5ruWpmEssLxmfwgvEPpsE9oAcUAhJgtWeDdNahHP",
+      "is_signer": false,
+      "is_writable": false
+    },
+    {
+      "pubkey": "M9bBCodG4HRgX8vTusjg5P2c8cYshUTTXhj1w74PxdH",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "Gmd2K22WVRjhMH7eFfAWNa2y782zKSgHcgd8Gd457Mzt",
+      "is_signer": false,
+      "is_writable": true
+    },
+    {
+      "pubkey": "3X1zrKG6mkWPrbKNuBckNEwUKeQkEB3FEcbSAUdzzAfp",
+      "is_signer": false,
+      "is_writable": false
+    }
+  ],
+  "data": "0a0686710d00000000ff01e803f401e8030000000000000000640019000000000096002823640000000000000080510100000000008096980000000000e80300000000000052261700000000000001",
+  "slot": 483381293,
+  "signature": "3cHf1viMyubwsiCeCwxTX45f3ZWhHZSLUa3gBxqVktJKmzo6kXr6ePeoEGBvKLcf46Z9EbsEW6KhuxGumTWnnUyF"
+}
