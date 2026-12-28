@@ -270,6 +270,17 @@ where
     })
 }
 
+fn validate_token_balance_pubkey(value: Option<String>, field: &str) -> CarbonResult<String> {
+    let Some(value) = value else {
+        return Ok(String::new());
+    };
+
+    Pubkey::from_str(&value)
+        .map_err(|e| Error::Custom(format!("Invalid token balance {field} '{value}': {e}")))?;
+
+    Ok(value)
+}
+
 pub fn transaction_metadata_from_original_meta(
     meta_original: UiTransactionStatusMeta,
 ) -> CarbonResult<TransactionStatusMeta> {
@@ -293,9 +304,14 @@ pub fn transaction_metadata_from_original_meta(
                                 match ui_instruction {
                                     UiInstruction::Compiled(compiled_ui_instruction) => {
                                         let decoded_data =
-                                            bs58::decode(compiled_ui_instruction.data.clone())
+                                            bs58::decode(&compiled_ui_instruction.data)
                                                 .into_vec()
-                                                .unwrap_or_else(|_| vec![]);
+                                                .map_err(|e| {
+                                                    Error::Custom(format!(
+                                                        "Invalid base58 inner instruction data (group {}): {e}",
+                                                        inner_instruction_group.index
+                                                    ))
+                                                })?;
                                         Ok(InnerInstruction {
                                             instruction: CompiledInstruction {
                                                 program_id_index: compiled_ui_instruction
@@ -327,32 +343,44 @@ pub fn transaction_metadata_from_original_meta(
                 .pre_token_balances
                 .unwrap_or_else(std::vec::Vec::new)
                 .iter()
-                .map(|transaction_token_balance| TransactionTokenBalance {
-                    account_index: transaction_token_balance.account_index,
-                    mint: transaction_token_balance.mint.clone(),
-                    ui_token_amount: transaction_token_balance.ui_token_amount.clone(),
-                    owner: Option::from(transaction_token_balance.owner.clone())
-                        .unwrap_or_default(),
-                    program_id: Option::from(transaction_token_balance.program_id.clone())
-                        .unwrap_or_default(),
+                .map(|transaction_token_balance| -> CarbonResult<TransactionTokenBalance> {
+                    Ok(TransactionTokenBalance {
+                        account_index: transaction_token_balance.account_index,
+                        mint: transaction_token_balance.mint.clone(),
+                        ui_token_amount: transaction_token_balance.ui_token_amount.clone(),
+                        owner: validate_token_balance_pubkey(
+                            Option::from(transaction_token_balance.owner.clone()),
+                            "owner",
+                        )?,
+                        program_id: validate_token_balance_pubkey(
+                            Option::from(transaction_token_balance.program_id.clone()),
+                            "program_id",
+                        )?,
+                    })
                 })
-                .collect::<Vec<TransactionTokenBalance>>(),
+                .collect::<CarbonResult<Vec<TransactionTokenBalance>>>()?,
         ),
         post_token_balances: Some(
             meta_original
                 .post_token_balances
                 .unwrap_or_else(std::vec::Vec::new)
                 .iter()
-                .map(|transaction_token_balance| TransactionTokenBalance {
-                    account_index: transaction_token_balance.account_index,
-                    mint: transaction_token_balance.mint.clone(),
-                    ui_token_amount: transaction_token_balance.ui_token_amount.clone(),
-                    owner: Option::from(transaction_token_balance.owner.clone())
-                        .unwrap_or_default(),
-                    program_id: Option::from(transaction_token_balance.program_id.clone())
-                        .unwrap_or_default(),
+                .map(|transaction_token_balance| -> CarbonResult<TransactionTokenBalance> {
+                    Ok(TransactionTokenBalance {
+                        account_index: transaction_token_balance.account_index,
+                        mint: transaction_token_balance.mint.clone(),
+                        ui_token_amount: transaction_token_balance.ui_token_amount.clone(),
+                        owner: validate_token_balance_pubkey(
+                            Option::from(transaction_token_balance.owner.clone()),
+                            "owner",
+                        )?,
+                        program_id: validate_token_balance_pubkey(
+                            Option::from(transaction_token_balance.program_id.clone()),
+                            "program_id",
+                        )?,
+                    })
                 })
-                .collect::<Vec<TransactionTokenBalance>>(),
+                .collect::<CarbonResult<Vec<TransactionTokenBalance>>>()?,
         ),
         rewards: Some(
             meta_original
@@ -380,20 +408,33 @@ pub fn transaction_metadata_from_original_meta(
                 writable: loaded
                     .writable
                     .iter()
-                    .map(|w| Pubkey::from_str(w).unwrap_or_default())
-                    .collect::<Vec<Pubkey>>(),
+                    .map(|w| {
+                        Pubkey::from_str(w).map_err(|e| {
+                            Error::Custom(format!("Invalid writable loaded address: {e}"))
+                        })
+                    })
+                    .collect::<CarbonResult<Vec<Pubkey>>>()?,
                 readonly: loaded
                     .readonly
                     .iter()
-                    .map(|r| Pubkey::from_str(r).unwrap_or_default())
-                    .collect::<Vec<Pubkey>>(),
+                    .map(|r| {
+                        Pubkey::from_str(r).map_err(|e| {
+                            Error::Custom(format!("Invalid readonly loaded address: {e}"))
+                        })
+                    })
+                    .collect::<CarbonResult<Vec<Pubkey>>>()?,
             }
         },
         return_data: meta_original
             .return_data
             .map(|return_data| -> CarbonResult<TransactionReturnData> {
                 Ok(TransactionReturnData {
-                    program_id: return_data.program_id.parse().unwrap_or_default(),
+                    program_id: return_data
+                        .program_id
+                        .parse::<Pubkey>()
+                        .map_err(|e| {
+                            Error::Custom(format!("Invalid return data program id: {e}"))
+                        })?,
                     data: base64::Engine::decode(
                         &base64::engine::general_purpose::STANDARD,
                         return_data.data.0,
@@ -1637,5 +1678,130 @@ mod tests {
             })
         );
         assert!(transaction_metadata_from_original_meta(meta("not base64")).is_err());
+    }
+
+    #[test]
+    fn test_transaction_metadata_from_original_meta_rejects_invalid_inner_instruction_data() {
+        let meta: UiTransactionStatusMeta = serde_json::from_value(serde_json::json!({
+            "err": null,
+            "status": { "Ok": null },
+            "fee": 5000,
+            "preBalances": [],
+            "postBalances": [],
+            "innerInstructions": [{
+                "index": 0,
+                "instructions": [{
+                    "programIdIndex": 0,
+                    "accounts": [1],
+                    "data": "not*valid*base58",
+                    "stackHeight": 2
+                }]
+            }]
+        }))
+        .expect("deserialize meta");
+
+        assert!(matches!(
+            transaction_metadata_from_original_meta(meta),
+            Err(Error::Custom(message)) if message.contains("Invalid base58 inner instruction data")
+        ));
+    }
+
+    #[test]
+    fn test_transaction_metadata_from_original_meta_rejects_invalid_loaded_addresses() {
+        let meta: UiTransactionStatusMeta = serde_json::from_value(serde_json::json!({
+            "err": null,
+            "status": { "Ok": null },
+            "fee": 5000,
+            "preBalances": [],
+            "postBalances": [],
+            "loadedAddresses": {
+                "writable": ["not-a-valid-pubkey"],
+                "readonly": []
+            }
+        }))
+        .expect("deserialize meta");
+
+        assert!(matches!(
+            transaction_metadata_from_original_meta(meta),
+            Err(Error::Custom(message)) if message.contains("Invalid writable loaded address")
+        ));
+    }
+
+    #[test]
+    fn test_transaction_metadata_from_original_meta_rejects_invalid_return_data_program_id() {
+        let meta: UiTransactionStatusMeta = serde_json::from_value(serde_json::json!({
+            "err": null,
+            "status": { "Ok": null },
+            "fee": 5000,
+            "preBalances": [],
+            "postBalances": [],
+            "returnData": {
+                "programId": "not-a-valid-pubkey",
+                "data": ["lX/yAgAAAAA=", "base64"]
+            }
+        }))
+        .expect("deserialize meta");
+
+        assert!(matches!(
+            transaction_metadata_from_original_meta(meta),
+            Err(Error::Custom(message)) if message.contains("Invalid return data program id")
+        ));
+    }
+
+    #[test]
+    fn test_transaction_metadata_from_original_meta_rejects_invalid_token_balance_owner() {
+        let meta: UiTransactionStatusMeta = serde_json::from_value(serde_json::json!({
+            "err": null,
+            "status": { "Ok": null },
+            "fee": 5000,
+            "preBalances": [],
+            "postBalances": [],
+            "preTokenBalances": [{
+                "accountIndex": 1,
+                "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                "owner": "not-a-valid-pubkey",
+                "uiTokenAmount": {
+                    "amount": "1000",
+                    "decimals": 6,
+                    "uiAmount": 0.001,
+                    "uiAmountString": "0.001"
+                }
+            }]
+        }))
+        .expect("deserialize meta");
+
+        assert!(matches!(
+            transaction_metadata_from_original_meta(meta),
+            Err(Error::Custom(message)) if message.contains("Invalid token balance owner")
+        ));
+    }
+
+    #[test]
+    fn test_transaction_metadata_from_original_meta_rejects_invalid_token_balance_program_id() {
+        let meta: UiTransactionStatusMeta = serde_json::from_value(serde_json::json!({
+            "err": null,
+            "status": { "Ok": null },
+            "fee": 5000,
+            "preBalances": [],
+            "postBalances": [],
+            "postTokenBalances": [{
+                "accountIndex": 1,
+                "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                "owner": "61o5FKQ7h2BFB1SVVBXqtiGy4oAy2wcNuDXoxUdAYWQq",
+                "programId": "not-a-valid-program-id",
+                "uiTokenAmount": {
+                    "amount": "1000",
+                    "decimals": 6,
+                    "uiAmount": 0.001,
+                    "uiAmountString": "0.001"
+                }
+            }]
+        }))
+        .expect("deserialize meta");
+
+        assert!(matches!(
+            transaction_metadata_from_original_meta(meta),
+            Err(Error::Custom(message)) if message.contains("Invalid token balance program_id")
+        ));
     }
 }
