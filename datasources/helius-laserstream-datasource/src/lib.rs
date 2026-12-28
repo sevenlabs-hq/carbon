@@ -470,7 +470,7 @@ impl Datasource for LaserStreamGeyserClient {
                                                 match subscribe_tx
                                                     .send(SubscribeRequest {
                                                         ping: Some(SubscribeRequestPing { id: 1 }),
-                                                        ..Default::default()
+                                                        ..subscribe_request.clone()
                                                     })
                                                     .await {
                                                         Ok(()) => (),

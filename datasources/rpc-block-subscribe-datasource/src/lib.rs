@@ -304,9 +304,15 @@ impl Datasource for RpcBlockSubscribe {
                                                 continue;
                                             };
 
-                                            let Ok(meta_needed) = transaction_metadata_from_original_meta(meta_original) else {
-                                                log::error!("Error getting metadata from transaction original meta.");
-                                                continue;
+                                            let meta_needed = match transaction_metadata_from_original_meta(meta_original) {
+                                                Ok(meta) => meta,
+                                                Err(e) => {
+                                                    log::error!(
+                                                        "Failed to convert metadata for transaction {}: {e}",
+                                                        decoded_transaction.get_signature()
+                                                    );
+                                                    continue;
+                                                }
                                             };
 
                                             let update = Update::Transaction(Box::new(TransactionUpdate {
